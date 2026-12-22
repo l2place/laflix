@@ -30,7 +30,29 @@ use tokio::sync::Mutex;
 
 const PLAYLIST_NAME: &str = "index.m3u8";
 const HLS_TIME: &str = "4";
+/// Turbo streams use shorter segments so the first playlist entry appears
+/// quickly (a 2 s output segment at 50x covers 100 s of source).
+const HLS_TIME_TURBO: &str = "2";
 const DIRECT_EXTENSIONS: [&str; 5] = ["mp4", "webm", "m4v", "mov", "ogv"];
+
+/// Chromium/WebView2 throw NotSupportedError when `HTMLMediaElement.playbackRate`
+/// is set above 16, so native playback is capped here.
+pub const NATIVE_MAX_SPEED: f64 = 16.0;
+/// Fastest FFmpeg time-compressed stream (`atempo` accepts up to 100x).
+pub const MAX_STREAM_SPEED: f64 = 50.0;
+/// Slowest speed accepted by the playback-speed command (matches the UI).
+pub const MIN_SPEED: f64 = 0.5;
+
+/// Map a requested playback speed to the multiplier baked into the HLS stream.
+/// Speeds the media element can handle natively stay on a 1x stream; speeds
+/// above [`NATIVE_MAX_SPEED`] are compressed by FFmpeg instead.
+pub fn stream_speed_for(speed: f64) -> f64 {
+    if speed > NATIVE_MAX_SPEED {
+        speed
+    } else {
+        1.0
+    }
+}
 
 /// FFmpeg/FFprobe pair discovered on the machine.
 #[derive(Debug, Clone)]
@@ -206,6 +228,9 @@ pub struct WebPlayerSession {
     pub started_at: DateTime<Utc>,
     pub epoch: u64,
     pub ffmpeg_used: bool,
+    /// How much faster the stream timeline advances than source media time.
+    /// `1.0` normally; `>1.0` when FFmpeg pre-accelerates playback (above 16x).
+    pub stream_speed: f64,
     pub torrent_id: Option<String>,
 }
 
@@ -214,6 +239,10 @@ pub struct WebPlayerSession {
 pub enum WebPlayerCommand {
     Seek { position_seconds: f64 },
     SetAudio { index: i64, #[serde(default)] position_seconds: f64 },
+    /// Change playback speed. Values above [`NATIVE_MAX_SPEED`] restart FFmpeg
+    /// with a time-compressed stream at `position_seconds` (source media time);
+    /// returning to a native speed restarts a normal 1x stream.
+    SetSpeed { speed: f64, #[serde(default)] position_seconds: Option<f64> },
     Stop,
 }
 
@@ -648,6 +677,7 @@ impl WebPlayer {
         audio_index: Option<i64>,
         video_copy: bool,
         audio_copy: bool,
+        stream_speed: f64,
     ) -> Result<Child> {
         let tools = self
             .tools
@@ -658,6 +688,8 @@ impl WebPlayer {
             .map_err(|e| LaflixError::Io(format!("cannot create HLS directory: {e}")))?;
         let log = std::fs::File::create(log_path)
             .map_err(|e| LaflixError::Io(format!("cannot create FFmpeg log: {e}")))?;
+        let accelerated = stream_speed > 1.0 + 1e-9;
+        let hls_time = if accelerated { HLS_TIME_TURBO } else { HLS_TIME };
         let mut cmd = Command::new(&tools.ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]);
         if start_seconds > 0.05 {
@@ -670,7 +702,13 @@ impl WebPlayer {
         } else {
             cmd.arg("-an");
         }
-        if video_copy {
+        if accelerated {
+            // Turbo fast-forward: compress timestamps by the speed factor, then
+            // resample to 25 fps output so intermediate frames are dropped rather
+            // than encoding a 1000+ fps stream. Always re-encodes H.264.
+            cmd.args(["-vf", &format!("setpts=PTS/{stream_speed:.6},fps=25")]);
+        }
+        if video_copy && !accelerated {
             cmd.args(["-c:v", "copy"]);
         } else {
             cmd.args([
@@ -685,11 +723,24 @@ impl WebPlayer {
                 "-profile:v",
                 "high",
                 "-force_key_frames",
-                &format!("expr:gte(t,n_forced*{HLS_TIME})"),
+                &format!("expr:gte(t,n_forced*{hls_time})"),
             ]);
         }
         if audio_index.is_some() {
-            if audio_copy {
+            if accelerated {
+                // atempo keeps pitch and accepts 0.5x-100x; audio follows the
+                // same time compression as the video.
+                cmd.args([
+                    "-af",
+                    &format!("atempo={stream_speed:.6}"),
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "160k",
+                    "-ac",
+                    "2",
+                ]);
+            } else if audio_copy {
                 cmd.args(["-c:a", "copy"]);
             } else {
                 cmd.args(["-c:a", "aac", "-b:a", "160k", "-ac", "2"]);
@@ -700,7 +751,7 @@ impl WebPlayer {
             "-f",
             "hls",
             "-hls_time",
-            HLS_TIME,
+            hls_time,
             "-hls_list_size",
             "0",
             "-hls_playlist_type",
@@ -784,6 +835,7 @@ impl WebPlayer {
                 started_at: Utc::now(),
                 epoch: 0,
                 ffmpeg_used: false,
+                stream_speed: 1.0,
                 torrent_id: None,
             };
             inner.live = Some(LiveSession {
@@ -843,7 +895,16 @@ impl WebPlayer {
         let epoch_dir = root_dir.join(format!("e{epoch}"));
         let log_path = root_dir.join(format!("ffmpeg-e{epoch}.log"));
         let child = match self
-            .spawn_ffmpeg(&input, &epoch_dir, &log_path, start_position, selected_audio, video_copy, audio_copy)
+            .spawn_ffmpeg(
+                &input,
+                &epoch_dir,
+                &log_path,
+                start_position,
+                selected_audio,
+                video_copy,
+                audio_copy,
+                1.0,
+            )
             .await
         {
             Ok(child) => child,
@@ -886,6 +947,7 @@ impl WebPlayer {
             started_at: Utc::now(),
             epoch,
             ffmpeg_used: true,
+            stream_speed: 1.0,
             torrent_id,
         };
         inner.live = Some(LiveSession {
@@ -905,14 +967,55 @@ impl WebPlayer {
         Ok(live.info.clone())
     }
 
-    /// Restart FFmpeg for the given session at `position` with `audio_index`
-    /// (defaults to the currently selected audio track).
-    async fn restart_locked(&self, live: &mut LiveSession, position: f64, audio_index: Option<i64>) -> Result<()> {
+    /// Upgrade a direct (native `<video>`) session to the FFmpeg HLS pipeline.
+    /// Needed before a speed above [`NATIVE_MAX_SPEED`] can be baked in, since
+    /// `<video>` refuses playbackRate above 16.
+    async fn prepare_hls_locked(&self, live: &mut LiveSession) -> Result<()> {
+        if live.root_dir.is_some() {
+            return Ok(());
+        }
+        if self.tools.is_none() {
+            return Err(LaflixError::Unavailable(
+                "Playing faster than 16x on this source needs FFmpeg (direct MP4/WebM playback is native up to 16x). Install FFmpeg or pick a lower speed.".into(),
+            ));
+        }
+        let preferred = self
+            .db
+            .get_settings()
+            .await
+            .map(|s| s.playback.preferred_audio_language)
+            .unwrap_or_default();
+        let probe = self.run_ffprobe(&live.input).await?;
+        let selected_audio = pick_default_audio(&probe, &preferred);
+        live.info.duration_seconds = probe.duration.unwrap_or(0.0);
+        live.info.audio_tracks = audio_tracks_from_probe(&probe, selected_audio);
+        live.video_copy = probe.video_codec.as_deref() == Some("h264");
+        live.probe = probe;
+        live.audio_index = selected_audio;
+        live.root_dir = Some(self.paths.cache_dir.join("hls").join(&live.info.session_id));
+        live.info.mode = "hls".into();
+        live.info.ffmpeg_used = true;
+        Ok(())
+    }
+
+    /// Restart FFmpeg for the given session at `position` (source media time)
+    /// with `audio_index` (defaults to the currently selected audio track) and
+    /// an optional new stream-speed factor (defaults to the current one).
+    async fn restart_locked(
+        &self,
+        live: &mut LiveSession,
+        position: f64,
+        audio_index: Option<i64>,
+        stream_speed: Option<f64>,
+    ) -> Result<()> {
         let root = live
             .root_dir
             .clone()
             .ok_or_else(|| LaflixError::Other("web player session has no HLS directory".into()))?;
         Self::kill_child(&mut live.child).await;
+        let factor = stream_speed
+            .map(stream_speed_for)
+            .unwrap_or(live.info.stream_speed);
         let epoch = live.info.epoch + 1;
         let epoch_dir = root.join(format!("e{epoch}"));
         let log_path = root.join(format!("ffmpeg-e{epoch}.log"));
@@ -920,7 +1023,7 @@ impl WebPlayer {
             .and_then(|idx| live.probe.audio.iter().find(|a| a.index == idx))
             .and_then(|a| a.codec.as_deref())
             == Some("aac");
-        let child = self
+        let child = match self
             .spawn_ffmpeg(
                 &live.input,
                 &epoch_dir,
@@ -929,14 +1032,24 @@ impl WebPlayer {
                 audio_index,
                 live.video_copy,
                 audio_copy,
+                factor,
             )
-            .await?;
+            .await
+        {
+            Ok(child) => child,
+            Err(err) => {
+                live.info.status = "error".into();
+                live.info.error = Some(err.to_string());
+                return Err(err);
+            }
+        };
         live.child = Some(child);
         live.epoch_dir = Some(epoch_dir);
         live.log_path = Some(log_path);
         live.info.epoch = epoch;
         live.info.stream_url = format!("/api/webplayer/hls/{}/e{epoch}/{PLAYLIST_NAME}", live.info.session_id);
         live.info.start_offset_seconds = position;
+        live.info.stream_speed = factor;
         live.info.status = "preparing".into();
         live.info.error = None;
         if let Some(index) = audio_index {
@@ -972,7 +1085,7 @@ impl WebPlayer {
                 };
                 let target = position_seconds.clamp(0.0, max);
                 let audio = live.audio_index;
-                self.restart_locked(live, target, audio).await?;
+                self.restart_locked(live, target, audio, None).await?;
                 Self::refresh_live(live);
                 Ok(Some(live.info.clone()))
             }
@@ -996,7 +1109,44 @@ impl WebPlayer {
                 } else {
                     live.info.start_offset_seconds
                 };
-                self.restart_locked(live, target, Some(index)).await?;
+                self.restart_locked(live, target, Some(index), None).await?;
+                Self::refresh_live(live);
+                Ok(Some(live.info.clone()))
+            }
+            WebPlayerCommand::SetSpeed { speed, position_seconds } => {
+                if !speed.is_finite() || !(MIN_SPEED..=MAX_STREAM_SPEED).contains(&speed) {
+                    return Err(LaflixError::InvalidInput(format!(
+                        "speed must be between {MIN_SPEED} and {MAX_STREAM_SPEED}"
+                    )));
+                }
+                let max = if live.info.duration_seconds > 0.0 {
+                    live.info.duration_seconds
+                } else {
+                    f64::MAX
+                };
+                let target = position_seconds
+                    .filter(|p| p.is_finite())
+                    .unwrap_or(live.info.start_offset_seconds)
+                    .clamp(0.0, max);
+                let factor = stream_speed_for(speed);
+                if factor <= 1.0 {
+                    // Native element speeds are applied client-side. Only an
+                    // active FFmpeg-accelerated stream needs a reset to 1x.
+                    if live.info.mode == "hls" && live.info.stream_speed > 1.0 {
+                        let audio = live.audio_index;
+                        self.restart_locked(live, target, audio, Some(1.0)).await?;
+                        Self::refresh_live(live);
+                    }
+                    return Ok(Some(live.info.clone()));
+                }
+                if live.info.mode == "hls" && (live.info.stream_speed - factor).abs() < 1e-6 {
+                    return Ok(Some(live.info.clone()));
+                }
+                if live.info.mode == "direct" {
+                    self.prepare_hls_locked(live).await?;
+                }
+                let audio = live.audio_index;
+                self.restart_locked(live, target, audio, Some(factor)).await?;
                 Self::refresh_live(live);
                 Ok(Some(live.info.clone()))
             }
@@ -1121,5 +1271,32 @@ mod tests {
         assert!(playlist_has_media(&playlist));
         assert!(!playlist_has_media(&dir.join("missing.m3u8")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stream_speed_factor_only_engages_above_native_max() {
+        assert_eq!(stream_speed_for(0.5), 1.0);
+        assert_eq!(stream_speed_for(16.0), 1.0);
+        assert_eq!(stream_speed_for(16.01), 16.01);
+        assert_eq!(stream_speed_for(25.0), 25.0);
+        assert_eq!(stream_speed_for(MAX_STREAM_SPEED), 50.0);
+
+        let cmd: WebPlayerCommand =
+            serde_json::from_value(json!({"action":"setSpeed","speed":50.0,"positionSeconds":12.5})).unwrap();
+        match cmd {
+            WebPlayerCommand::SetSpeed { speed, position_seconds } => {
+                assert_eq!(speed, 50.0);
+                assert_eq!(position_seconds, Some(12.5));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cmd: WebPlayerCommand = serde_json::from_value(json!({"action":"setSpeed","speed":8.0})).unwrap();
+        match cmd {
+            WebPlayerCommand::SetSpeed { speed, position_seconds } => {
+                assert_eq!(speed, 8.0);
+                assert_eq!(position_seconds, None);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }

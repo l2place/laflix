@@ -300,7 +300,7 @@ The default player runs inside the webview: `WebPlayerPage.tsx` renders an HTML5
 2. HTTP(S) URLs ending in `.mp4/.webm/.m4v/.mov/.ogv` are played directly by `<video>` with no FFmpeg process.
 3. Every other source is probed by FFprobe (`duration`, video codec, all audio streams) and handed to FFmpeg, which writes `index.m3u8` + MPEG-TS segments into `<cache>/hls/<session>/e<epoch>/` (H.264/AAC copied, other codecs transcoded to H.264/AAC).
 4. `GET /api/webplayer/hls/{sessionId}/e{epoch}/{file}` serves the playlist/segments only to requests carrying the per-run bearer token.
-5. Seeking outside the current window or switching audio tracks starts a fresh FFmpeg epoch at the new position/stream; the frontend reattaches hls.js at `video.currentTime = 0` with `startOffsetSeconds` mapped to the absolute timeline.
+5. Seeking outside the current window or switching audio tracks starts a fresh FFmpeg epoch at the new position/stream; the frontend reattaches hls.js at `video.currentTime = 0` with `startOffsetSeconds` mapped to the absolute timeline. Speeds up to 16× use the element's native `playbackRate`; speeds above 16× (25×/50× presets) start a turbo epoch where FFmpeg bakes the multiplier in (`setpts=PTS/N,fps=25`, `atempo=N`, 2 s segments, `streamSpeed = N`), and source time is `startOffsetSeconds + currentTime × streamSpeed`.
 6. Stop or route exit kills FFmpeg, stops the torrent (if any), removes the session's HLS directory, saves progress (`PUT /api/progress`) and appends history (`POST /api/history`).
 
 The mpv-based `PlayerController` remains in `crates/laflix-api/src/player.rs` and is selected when `playback.playerEngine` is `mpv` (or as the `auto` fallback).

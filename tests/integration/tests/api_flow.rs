@@ -936,6 +936,79 @@ async fn embedded_webplayer_transcode_seek_audio_flow() {
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0]["title"], "French Dub");
 
+    // Speeds outside the supported range are rejected.
+    let (s, _) = h
+        .post("/api/webplayer/command", json!({ "action": "setSpeed", "speed": 60.0, "positionSeconds": 1.0 }))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Above the element's 16x ceiling: FFmpeg bakes time compression into a new
+    // epoch; the playlist duration shrinks by the speed factor (6s clip at 50x).
+    let (s, turbo) = h
+        .post("/api/webplayer/command", json!({ "action": "setSpeed", "speed": 50.0, "positionSeconds": 1.0 }))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{turbo}");
+    assert_eq!(turbo["streamSpeed"], 50.0);
+    assert_eq!(turbo["epoch"], 4);
+    assert_eq!(turbo["startOffsetSeconds"], 1.0);
+    assert!(turbo["streamUrl"].as_str().unwrap().contains("/e4/index.m3u8"), "{turbo}");
+    let mut turbo_ready = false;
+    for _ in 0..80 {
+        let (_, body) = h.get("/api/webplayer/state").await;
+        if body["status"] == "ready" && body["epoch"] == 4 {
+            turbo_ready = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    assert!(turbo_ready, "turbo epoch never became ready");
+    let (s, _, bytes) = h.get_raw(turbo["streamUrl"].as_str().unwrap()).await;
+    assert_eq!(s, StatusCode::OK);
+    let turbo_playlist = String::from_utf8_lossy(&bytes).to_string();
+    let turbo_total: f64 = turbo_playlist
+        .lines()
+        .filter_map(|l| l.strip_prefix("#EXTINF:"))
+        .filter_map(|rest| rest.split(',').next())
+        .filter_map(|v| v.trim().parse::<f64>().ok())
+        .sum();
+    assert!(turbo_total > 0.0 && turbo_total < 1.0, "accelerated playlist total={turbo_total} ({turbo_playlist})");
+
+    // Seeking inside a turbo session keeps the accelerated factor.
+    let (s, turbo_seek) = h
+        .post("/api/webplayer/command", json!({ "action": "seek", "positionSeconds": 2.0 }))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{turbo_seek}");
+    assert_eq!(turbo_seek["epoch"], 5);
+    assert_eq!(turbo_seek["streamSpeed"], 50.0);
+    assert_eq!(turbo_seek["startOffsetSeconds"], 2.0);
+
+    // Returning to a native speed restarts FFmpeg at 1x in another epoch.
+    let (s, back) = h
+        .post("/api/webplayer/command", json!({ "action": "setSpeed", "speed": 1.0, "positionSeconds": 2.0 }))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{back}");
+    assert_eq!(back["epoch"], 6);
+    assert_eq!(back["streamSpeed"], 1.0);
+    let mut back_ready = false;
+    for _ in 0..80 {
+        let (_, body) = h.get("/api/webplayer/state").await;
+        if body["status"] == "ready" && body["epoch"] == 6 {
+            back_ready = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    assert!(back_ready, "normal epoch after turbo never became ready");
+    let (s, _, bytes) = h.get_raw(back["streamUrl"].as_str().unwrap()).await;
+    assert_eq!(s, StatusCode::OK);
+    let back_total: f64 = String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|l| l.strip_prefix("#EXTINF:"))
+        .filter_map(|rest| rest.split(',').next())
+        .filter_map(|v| v.trim().parse::<f64>().ok())
+        .sum();
+    assert!(back_total > 2.0, "normal playlist total={back_total}");
+
     // Stop clears the session and removes the HLS cache directory.
     let (s, stopped) = h.post("/api/webplayer/command", json!({ "action": "stop" })).await;
     assert_eq!(s, StatusCode::OK);

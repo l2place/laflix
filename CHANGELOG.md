@@ -12,6 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository infrastructure: README, docs set (`docs/ARCHITECTURE.md`, `API.md`, `ADDONS.md`, `PROVIDERS.md`, `PLAYBACK.md`, `SECURITY.md`, `DEVELOPMENT.md`, `TESTING.md`, `ANDROID_TV.md`, `IMPLEMENTATION_STATUS.md`, `ROADMAP.md`), setup/dev/build/test scripts, GitHub Actions CI, issue and PR templates, Dependabot configuration.
 - Android TV shell source scaffold under `apps/android/` (Kotlin + WebViewAssetLoader + `LaflixAndroid` JS bridge). Not compiled or tested yet.
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- **Playback speed up to 50× in the embedded in-window player.** The speed menu now offers 0.5×, 0.75×, 1×, 1.25×, 1.5×, 1.75×, 2×, 3×, 4×, 8×, 12×, 16×, 25× and 50×.
+  - **Up to 16× natively:** sets the HTML `<video>` element's `playbackRate` (the Chromium/WebView2 ceiling; above 16 throws `NotSupportedError`). No FFmpeg restart, pitch preserved.
+  - **25× and 50× (any speed above 16×) as FFmpeg turbo playback:** FFmpeg renders a time-compressed event-HLS stream with `setpts=PTS/N,fps=25` (intermediate frames dropped to a 25 fps output instead of encoding 1000+ fps), `atempo=N` for pitch-preserved audio, 2 s turbo segments for fast first play, and H.264/AAC re-encode. The compressed epoch timeline is N times shorter. `GET /api/webplayer/state` exposes `streamSpeed`.
+  - **New command:** `POST /api/webplayer/command` with `{ "action": "setSpeed", "speed": 0.5..50, "positionSeconds": sourceSeconds }`. Turbo starts a new FFmpeg epoch at the current source position; returning to ≤16× restarts a normal 1× stream. Seeking and audio-track switches inside a turbo session keep the accelerated factor. Direct MP4/WebM sessions upgrade to the FFmpeg HLS pipeline the first time a speed above 16× is chosen (FFmpeg required; honest error otherwise).
+  - **Turbo-aware timeline:** the player maps `sourcePosition = startOffsetSeconds + currentTime × streamSpeed` so the seek bar, clock, ±10 s/±30 s skips, subtitle cue sync, progress saving and watch history stay in source seconds. The stats panel shows `FFmpeg turbo stream (50× baked in)`.
+- Verified in Chrome E2E: 4× native without an epoch restart; 50× switches to `streamSpeed=50` and advances 25 source seconds per 0.5 s real time; +10 s skip maps to 0.2 s on the compressed timeline; switching back to 1× restores a normal epoch; direct MP4 upgrades to turbo HLS at 50× and plays.
+
+### Notes
+
+- Turbo playback re-encodes with libx264/AAC and reads the source at N× realtime, so 50× needs FFmpeg + CPU headroom and fast storage/network; slow torrents may pause on the localhost bridge while FFmpeg reads ahead. Audio at high factors uses FFmpeg's WSOLA `atempo` (pitch preserved, speech-like).
+
 ## [0.2.1] - 2026-12-23
 
 ### Fixed

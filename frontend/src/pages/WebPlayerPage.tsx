@@ -31,7 +31,10 @@ import { activeCue, parseVtt, type VttCue } from '@/components/player/vtt';
 import type { SubtitleTrack, WebAudioTrack, WebPlayerSession } from '@/types/api';
 
 const CONTROLS_HIDE_MS = 3000;
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+// Chromium/WebView2 HTMLMediaElement.playbackRate throws above 16; faster
+// presets are produced by FFmpeg as a time-compressed HLS stream instead.
+const NATIVE_MAX_SPEED = 16;
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4, 8, 12, 16, 25, 50];
 const SHELL_CLASS = 'fixed inset-0 z-[60] select-none overflow-hidden bg-black font-sans text-white';
 
 type MenuKind = 'speed' | 'subtitles' | 'audio' | null;
@@ -145,6 +148,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     setError(null);
     setSwitching(false);
     setBuffering(true);
+    setSpeed(session.streamSpeed && session.streamSpeed > 1 ? session.streamSpeed : 1);
     setCues([]);
     setSelectedSubtitleId(null);
     setSelectedSubtitleLabel(null);
@@ -158,7 +162,9 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     const v = videoRef.current;
     const ss = sessionRef.current;
     if (!v) return ss.startOffsetSeconds || 0;
-    return ss.mode === 'direct' ? v.currentTime || 0 : (ss.startOffsetSeconds || 0) + (v.currentTime || 0);
+    if (ss.mode === 'direct') return v.currentTime || 0;
+    // Turbo epochs bake the speed multiplier into the stream timeline.
+    return (ss.startOffsetSeconds || 0) + (v.currentTime || 0) * (ss.streamSpeed || 1);
   }, []);
 
   const totalDuration = useCallback((): number => {
@@ -166,7 +172,10 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     const ss = sessionRef.current;
     if (ss.durationSeconds > 0) return ss.durationSeconds;
     if (ss.mode === 'direct') return v && Number.isFinite(v.duration) ? v.duration : 0;
-    return (ss.startOffsetSeconds || 0) + (v && Number.isFinite(v.duration) ? v.duration : 0);
+    return (
+      (ss.startOffsetSeconds || 0) +
+      (v && Number.isFinite(v.duration) ? v.duration : 0) * (ss.streamSpeed || 1)
+    );
   }, []);
 
   const persistProgress = useCallback(
@@ -263,7 +272,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
       setCurrentAbs(start);
     };
     v.addEventListener('loadedmetadata', onMeta, { once: true });
-    v.playbackRate = stateRef.current.speed;
+    v.playbackRate = Math.min(stateRef.current.speed, NATIVE_MAX_SPEED);
     v.volume = stateRef.current.volume;
     v.muted = stateRef.current.muted;
     if (resumeOnReadyRef.current) void v.play().catch(() => setBuffering(false));
@@ -304,7 +313,11 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
         setError(null);
         setEnded(false);
         setBuffering(true);
-        video.playbackRate = stateRef.current.speed;
+        // A turbo stream already advances at `streamSpeed`; keep the element at 1x
+        // so the multiplier is not applied twice. Normal epochs play the user's
+        // chosen native rate (<= 16x).
+        video.playbackRate =
+          (session.streamSpeed ?? 1) > 1 ? 1 : Math.min(stateRef.current.speed, NATIVE_MAX_SPEED);
         video.volume = stateRef.current.volume;
         video.muted = stateRef.current.muted;
         const shouldResume = resumeOnReadyRef.current;
@@ -374,7 +387,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     return () => {
       cancelled = true;
     };
-  }, [session.mode, session.status, session.streamUrl, session.epoch, session.sessionId, session.startOffsetSeconds, session.error]);
+  }, [session.mode, session.status, session.streamUrl, session.epoch, session.sessionId, session.startOffsetSeconds, session.streamSpeed, session.error]);
 
   // -------------------------------------------------------------- navigation
 
@@ -423,7 +436,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
         const pos = v
           ? ss.mode === 'direct'
             ? v.currentTime || 0
-            : (ss.startOffsetSeconds || 0) + (v.currentTime || 0)
+            : (ss.startOffsetSeconds || 0) + (v.currentTime || 0) * (ss.streamSpeed || 1)
           : 0;
         const dur =
           ss.durationSeconds > 0
@@ -534,7 +547,10 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
         if (autoplay) void v.play().catch(() => undefined);
         return;
       }
-      const local = target - (ss.startOffsetSeconds || 0);
+      const streamSpeed = ss.streamSpeed || 1;
+      // The element timeline runs at `streamSpeed` for turbo epochs; map the
+      // source-time target onto it before deciding whether a restart is needed.
+      const local = (target - (ss.startOffsetSeconds || 0)) / streamSpeed;
       const localDur = Number.isFinite(v.duration) ? v.duration : 0;
       if (localDur > 0 && local >= 0 && local <= localDur) {
         try {
@@ -635,15 +651,76 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     if (videoRef.current) videoRef.current.muted = next;
   }, []);
 
-  const applySpeed = useCallback((value: number) => {
-    setSpeed(value);
-    if (videoRef.current) {
-      videoRef.current.playbackRate = value;
-      const withPitch = videoRef.current as HTMLVideoElement & { preservesPitch?: boolean };
-      if ('preservesPitch' in withPitch) withPitch.preservesPitch = true;
-    }
-    setActiveMenu(null);
-  }, []);
+  const applySpeed = useCallback(
+    async (value: number) => {
+      setActiveMenu(null);
+      const v = videoRef.current;
+      const ss = sessionRef.current;
+      const currentStream = ss.streamSpeed || 1;
+
+      if (value <= NATIVE_MAX_SPEED) {
+        if (currentStream > 1) {
+          // Leaving a turbo epoch: ask FFmpeg for a normal 1x stream at the
+          // current source position, then the new epoch attaches at `value`.
+          const pos = absoluteTime();
+          const wasPlaying = v ? !v.paused : true;
+          resumeOnReadyRef.current = wasPlaying;
+          setSwitching(true);
+          setBuffering(true);
+          setError(null);
+          const previous = stateRef.current.speed;
+          setSpeed(value);
+          try {
+            const next = await api.webplayer.command({
+              action: 'setSpeed',
+              speed: value,
+              positionSeconds: pos,
+            });
+            if (next) queryClient.setQueryData(WEBPLAYER_KEY, next);
+          } catch (err) {
+            setSpeed(previous);
+            setSwitching(false);
+            setBuffering(false);
+            toast(errorMessage(err), 'error');
+          }
+          return;
+        }
+        setSpeed(value);
+        if (v) {
+          v.playbackRate = value;
+          const withPitch = v as HTMLVideoElement & { preservesPitch?: boolean };
+          if ('preservesPitch' in withPitch) withPitch.preservesPitch = true;
+        }
+        return;
+      }
+
+      // Turbo (> 16x): FFmpeg bakes the speed into a time-compressed HLS epoch.
+      if (ss.mode === 'hls' && Math.abs(currentStream - value) < 1e-6) return;
+      const pos = absoluteTime();
+      const wasPlaying = v ? !v.paused : true;
+      resumeOnReadyRef.current = wasPlaying;
+      setSwitching(true);
+      setBuffering(true);
+      setError(null);
+      if (ss.mode === 'direct') v?.pause();
+      try {
+        const next = await api.webplayer.command({
+          action: 'setSpeed',
+          speed: value,
+          positionSeconds: pos,
+        });
+        if (!next) return;
+        setSpeed(value);
+        setCurrentAbs(next.startOffsetSeconds);
+        queryClient.setQueryData(WEBPLAYER_KEY, next);
+      } catch (err) {
+        setSwitching(false);
+        setBuffering(false);
+        toast(errorMessage(err), 'error');
+      }
+    },
+    [absoluteTime, queryClient],
+  );
 
   const toggleFullscreen = useCallback(() => {
     const el = shellRef.current;
@@ -1096,7 +1173,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
               ['Engine', engineLabel],
               ['Provider', `${session.providerName}${session.quality ? ` · ${session.quality}` : ''}`],
               ['Resolution', resolution],
-              ['Speeds', `${formatSpeed(speed)} · piped to native video`],
+              ['Speed', `${formatSpeed(speed)} · ${(session.streamSpeed ?? 1) > 1 ? `FFmpeg turbo stream (${formatSpeed(session.streamSpeed ?? 1)} baked in)` : 'native video'}`],
               ['Position', `${formatSeconds(currentAbs)} / ${formatSeconds(duration)}`],
               ['Buffered ahead', bufferedAhead !== null ? formatSeconds(bufferedAhead) : '—'],
               ['Dropped frames', droppedFrames !== null ? String(droppedFrames) : '—'],
@@ -1230,6 +1307,9 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
                   {speed === value ? <Check className="h-4 w-4 text-brand-hover" /> : null}
                 </button>
               ))}
+              <p className="px-2.5 pb-1 pt-2 text-[0.7rem] leading-relaxed text-copy-muted">
+                Up to 16× plays natively in the webview. 25× and 50× switch to an FFmpeg time-compressed stream (heavier CPU; audio speeds up with pitch preserved).
+              </p>
             </div>
           ) : null}
 

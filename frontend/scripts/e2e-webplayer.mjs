@@ -44,6 +44,24 @@ if (!fs.existsSync(mkvPath)) {
   ]);
 }
 
+// Longer H.264/AAC fixture for turbo (FFmpeg time-compressed) speed checks.
+const turboPath = path.join(devDir, 'webtest', 'Embedded.Turbo.2024.mkv');
+const turboMp4Path = path.join(devDir, 'webtest', 'Embedded.Turbo.2024.mp4');
+if (!fs.existsSync(turboPath)) {
+  fs.mkdirSync(path.dirname(turboPath), { recursive: true });
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc=size=480x270:rate=25',
+    '-f', 'lavfi', '-i', 'sine=frequency=440',
+    '-t', '360', '-map', '0:v', '-map', '1:a',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-c:a', 'aac',
+    turboPath,
+  ]);
+}
+if (!fs.existsSync(turboMp4Path)) {
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', turboPath, '-c', 'copy', '-movflags', 'faststart', turboMp4Path]);
+}
+
 function findChrome() {
   const candidates = [
     process.env.CHROME_PATH,
@@ -276,23 +294,32 @@ try {
   if (!fs.existsSync(mp4Path)) {
     execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', mkvPath, '-c', 'copy', '-movflags', 'faststart', mp4Path]);
   }
-  const mp4Size = fs.statSync(mp4Path).size;
+  const webtestDir = path.join(devDir, 'webtest');
   const fileServer = http.createServer((req, res) => {
+    const name = path.basename((req.url || '/').split('?')[0]);
+    const file = path.join(webtestDir, name);
+    if (!fs.existsSync(file)) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const size = fs.statSync(file).size;
+    const type = name.endsWith('.mp4') ? 'video/mp4' : 'application/octet-stream';
     const range = req.headers.range;
     if (range) {
       const m = /bytes=(\d+)-(\d*)/.exec(range);
       const start = m ? Number(m[1]) : 0;
-      const end = m && m[2] ? Math.min(Number(m[2]), mp4Size - 1) : mp4Size - 1;
+      const end = m && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
       res.writeHead(206, {
-        'Content-Type': 'video/mp4',
+        'Content-Type': type,
         'Accept-Ranges': 'bytes',
-        'Content-Range': `bytes ${start}-${end}/${mp4Size}`,
+        'Content-Range': `bytes ${start}-${end}/${size}`,
         'Content-Length': end - start + 1,
       });
-      fs.createReadStream(mp4Path, { start, end }).pipe(res);
+      fs.createReadStream(file, { start, end }).pipe(res);
     } else {
-      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': mp4Size });
-      fs.createReadStream(mp4Path).pipe(res);
+      res.writeHead(200, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': size });
+      fs.createReadStream(file).pipe(res);
     }
   });
   await new Promise((resolve) => fileServer.listen(0, '127.0.0.1', resolve));
@@ -334,10 +361,197 @@ try {
   check('direct mode seek is instant (local video.currentTime)', directAfterSeek > directInfo.t + 5, `${directInfo.t.toFixed(1)}s → ${directAfterSeek.toFixed(1)}s`);
   await page.screenshot({ path: path.join(outDir, 'webplayer-06-direct.png') });
   await api('/api/webplayer/command', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
+
+  console.log('\n7) High-speed playback — native rates up to 16x, FFmpeg turbo 50x');
+  const turboStart = await api('/api/webplayer/start', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...startBody,
+      source: {
+        ...startBody.source,
+        id: 'webtest:turbo',
+        providerName: 'WebTest Turbo',
+        sourceType: 'local',
+        url: turboPath,
+      },
+    }),
+  });
+  check(
+    'turbo fixture starts as a normal 1x HLS epoch',
+    turboStart.mode === 'hls' && turboStart.streamSpeed === 1 && turboStart.epoch === 1,
+    `session=${turboStart.sessionId}`,
+  );
+  await page.goto(`${baseUrl}/player`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('video', { timeout: 20000 });
+  await page.waitForFunction(
+    () => {
+      const v = document.querySelector('video');
+      return Boolean(v && v.readyState >= 2 && !v.paused && v.currentTime > 0.2);
+    },
+    null,
+    { timeout: 30000 },
+  );
+
+  // Native 4x applies to the element, no FFmpeg restart.
+  await page.mouse.move(720, 500);
+  await page.waitForTimeout(250);
+  await page.getByRole('button', { name: /Playback speed/ }).click();
+  await page.getByRole('menuitemradio', { name: '4x', exact: true }).click();
+  await page.waitForTimeout(300);
+  const nativeRate = await page.evaluate(() => document.querySelector('video').playbackRate);
+  const stateAt4 = await api('/api/webplayer/state');
+  check(
+    '4x plays natively (element playbackRate) without a new epoch',
+    nativeRate === 4 && stateAt4.streamSpeed === 1 && stateAt4.epoch === turboStart.epoch,
+    `rate=${nativeRate} epoch=${stateAt4.epoch}`,
+  );
+
+  // 50x: FFmpeg bakes the speed into a fresh epoch; the element stays at 1x.
+  await page.getByRole('button', { name: /Playback speed/ }).click();
+  await page.getByRole('menuitemradio', { name: '50x', exact: true }).click();
+  await page.waitForFunction(
+    async ({ base, tok, epoch }) => {
+      const r = await fetch(`${base}/api/webplayer/state`, { headers: { Authorization: `Bearer ${tok}` } });
+      const s = await r.json();
+      return Boolean(s && s.streamSpeed === 50 && s.status === 'ready' && s.epoch > epoch);
+    },
+    { base: apiBase, tok: token, epoch: turboStart.epoch },
+    { timeout: 30000 },
+  );
+  const turboState = await api('/api/webplayer/state');
+  await page.waitForFunction(
+    () => {
+      const v = document.querySelector('video');
+      return Boolean(v && v.readyState >= 2 && !v.paused && v.currentTime > 0.02 && v.playbackRate === 1);
+    },
+    null,
+    { timeout: 30000 },
+  );
+  const turboV1 = await page.evaluate(() => document.querySelector('video').currentTime);
+  await page.waitForTimeout(500);
+  const turboV2 = await page.evaluate(() => document.querySelector('video').currentTime);
+  const sourceAdvance = (turboV2 - turboV1) * 50;
+  check(
+    '50x restarts FFmpeg with a time-compressed stream (streamSpeed=50)',
+    turboState.streamSpeed === 50 && turboState.epoch === turboStart.epoch + 1,
+    `epoch=${turboState.epoch} url=${turboState.streamUrl}`,
+  );
+  check(
+    'turbo playback advances ~50 source seconds per real second',
+    sourceAdvance > 10 && sourceAdvance < 45,
+    `${sourceAdvance.toFixed(1)}s source in 0.5s`,
+  );
+  await page.screenshot({ path: path.join(outDir, 'webplayer-07-turbo.png') });
+
+  // Seeking inside the turbo stream maps the source timeline (10s source = 0.2s compressed).
+  await page.mouse.move(720, 500);
+  await page.keyboard.press('k');
+  await page.waitForFunction(() => document.querySelector('video')?.paused === true, null, { timeout: 5000 });
+  const tTurboBeforeSeek = await page.evaluate(() => document.querySelector('video').currentTime);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(350);
+  const tTurboAfterSeek = await page.evaluate(() => document.querySelector('video').currentTime);
+  const turboSeekDelta = tTurboAfterSeek - tTurboBeforeSeek;
+  check(
+    'ArrowRight in turbo mode seeks +10 source seconds on the compressed timeline',
+    turboSeekDelta > 0.08 && turboSeekDelta < 0.4,
+    `local ${tTurboBeforeSeek.toFixed(2)}s → ${tTurboAfterSeek.toFixed(2)}s (Δ${(turboSeekDelta * 50).toFixed(1)}s source)`,
+  );
+  await page.keyboard.press('k');
+  await page.waitForFunction(() => document.querySelector('video')?.paused === false, null, { timeout: 5000 });
+
+  // Back to 1x: FFmpeg restarts at normal speed on a new epoch.
+  await page.getByRole('button', { name: /Playback speed/ }).click();
+  await page.getByRole('menuitemradio', { name: '1x', exact: true }).click();
+  await page.waitForFunction(
+    async ({ base, tok, epoch }) => {
+      const r = await fetch(`${base}/api/webplayer/state`, { headers: { Authorization: `Bearer ${tok}` } });
+      const s = await r.json();
+      return Boolean(s && s.streamSpeed === 1 && s.status === 'ready' && s.epoch > epoch);
+    },
+    { base: apiBase, tok: token, epoch: turboState.epoch },
+    { timeout: 30000 },
+  );
+  const backTo1 = await api('/api/webplayer/state');
+  await page.waitForFunction(
+    () => {
+      const v = document.querySelector('video');
+      return Boolean(v && v.readyState >= 2 && !v.paused && v.playbackRate === 1);
+    },
+    null,
+    { timeout: 30000 },
+  );
+  check(
+    'switching back to 1x restores a normal-speed epoch',
+    backTo1.streamSpeed === 1 && backTo1.epoch === turboState.epoch + 1 && backTo1.mode === 'hls',
+    `epoch=${backTo1.epoch} offset=${backTo1.startOffsetSeconds.toFixed(1)}s`,
+  );
+  await api('/api/webplayer/command', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
+
+  console.log('\n8) Direct MP4 → 50x upgrades to an FFmpeg turbo stream');
+  const directTurboStart = await api('/api/webplayer/start', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...startBody,
+      source: {
+        ...startBody.source,
+        id: 'webtest:turbo-http',
+        providerName: 'WebTest HTTP Turbo',
+        sourceType: 'http',
+        url: `http://127.0.0.1:${filePort}/Embedded.Turbo.2024.mp4`,
+      },
+    }),
+  });
+  check(
+    'long MP4 starts in direct mode without FFmpeg',
+    directTurboStart.mode === 'direct' && directTurboStart.ffmpegUsed === false && directTurboStart.streamSpeed === 1,
+  );
+  await page.goto(`${baseUrl}/player`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('video', { timeout: 20000 });
+  await page.waitForFunction(
+    () => {
+      const v = document.querySelector('video');
+      return Boolean(v && v.readyState >= 2 && !v.paused && v.currentTime > 0.2);
+    },
+    null,
+    { timeout: 30000 },
+  );
+  await page.mouse.move(720, 500);
+  await page.waitForTimeout(250);
+  await page.getByRole('button', { name: /Playback speed/ }).click();
+  await page.getByRole('menuitemradio', { name: '50x', exact: true }).click();
+  await page.waitForFunction(
+    async ({ base, tok }) => {
+      const r = await fetch(`${base}/api/webplayer/state`, { headers: { Authorization: `Bearer ${tok}` } });
+      const s = await r.json();
+      return Boolean(s && s.mode === 'hls' && s.ffmpegUsed === true && s.streamSpeed === 50 && s.status === 'ready');
+    },
+    { base: apiBase, tok: token },
+    { timeout: 30000 },
+  );
+  await page.waitForFunction(
+    () => {
+      const v = document.querySelector('video');
+      return Boolean(v && v.readyState >= 2 && !v.paused && v.currentTime > 0.02 && v.playbackRate === 1);
+    },
+    null,
+    { timeout: 30000 },
+  );
+  const directTurboState = await api('/api/webplayer/state');
+  check(
+    'direct source upgrades to FFmpeg turbo HLS at 50x and plays in-window',
+    directTurboState.mode === 'hls' &&
+      directTurboState.ffmpegUsed === true &&
+      directTurboState.streamSpeed === 50 &&
+      directTurboState.audioTracks.length >= 1,
+    `epoch=${directTurboState.epoch} tracks=${directTurboState.audioTracks.length}`,
+  );
+  await page.screenshot({ path: path.join(outDir, 'webplayer-08-direct-turbo.png') });
+  await api('/api/webplayer/command', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
   await new Promise((resolve) => fileServer.close(resolve));
 
   if (process.env.LAFLIX_E2E_TORRENT === '1') {
-    console.log('\n7) Torrent source → FFmpeg HLS → embedded playback + seeders/peers HUD');
+    console.log('\n9) Torrent source → FFmpeg HLS → embedded playback + seeders/peers HUD');
     const streams = await api('/api/streams/movie/tt0051744');
     const magnet = streams.sources.find((s) => s.sourceType === 'magnet' || s.sourceType === 'torrent');
     if (!magnet) {
