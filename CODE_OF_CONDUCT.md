@@ -60,17 +60,15 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement at
-**conduct@laflix.app** *(placeholder address — update before publishing the
-repository; see “Placeholder note” below)*.
+the project maintainer via GitHub (**https://github.com/l2place**). For a
+confidential report, use GitHub's private reporting form at
+**https://github.com/l2place/laflix/security/advisories/new** and state that it
+is a Code of Conduct report.
 
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
 reporter of any incident.
-
-> **Placeholder note:** `conduct@laflix.app` is a placeholder contact and is not
-> guaranteed to be monitored. Before making this project public, replace it in
-> this file with a real, monitored contact address or reporting form.
 
 ## Enforcement Guidelines
 

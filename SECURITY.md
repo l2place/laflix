@@ -13,9 +13,11 @@ LAFLIX is pre-1.0. Security fixes land on `main` and in the next 0.1.x patch rel
 
 **Do not open a public issue, discussion or pull request for a vulnerability.**
 
-Send a report to **security@laflix.app**.
+Use GitHub's **private vulnerability reporting** for this repository:
 
-> **Placeholder note:** `security@laflix.app` is a placeholder contact that must be created and monitored before this repository is published. If it is not yet reachable, use GitHub's private vulnerability reporting for the repository instead.
+**https://github.com/l2place/laflix/security/advisories/new**
+
+That report stays private between you and the maintainer until a fix and advisory are published. If private reporting is unavailable to you, open a regular issue that only asks for a private channel — do not include exploit details in the issue.
 
 Please include:
 

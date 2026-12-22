@@ -21,7 +21,7 @@ use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
 use ring::rand::{SecureRandom, SystemRandom};
 use url::{Host, Url};
 
-const USER_AGENT: &str = "LAFLIX/0.1 (+https://github.com/laflix/laflix)";
+const USER_AGENT: &str = "LAFLIX/0.1 (+https://github.com/l2place/laflix)";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REDIRECTS: usize = 5;
 const AEAD_TAG_LEN: usize = 16;

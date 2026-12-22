@@ -78,7 +78,7 @@ DNS resolution (`tokio::net::lookup_host`) happens before the request; if any re
 
 - `reqwest` redirect policy validates every hop with the same URL policy, rejects HTTPS → non-HTTPS downgrades, and allows at most **5** redirects.
 - Connect timeout: **5 s**. Per-request timeout: configured (add-on client: `streaming.addonTimeoutSeconds`, clamped 5–120 s; subtitle fetch 15–20 s).
-- User agent `LAFLIX/0.1 (+https://github.com/laflix/laflix)`; gzip/deflate decoding.
+- User agent `LAFLIX/0.1 (+https://github.com/l2place/laflix)`; gzip/deflate decoding.
 - Non-2xx responses are errors (`upstream_error`).
 
 ### Response caps
