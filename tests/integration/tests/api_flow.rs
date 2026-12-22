@@ -1074,36 +1074,32 @@ async fn embedded_webplayer_transcode_seek_audio_flow() {
 #[tokio::test]
 async fn embedded_webplayer_start_can_be_cancelled_while_probing() {
     let h = setup().await;
-    // A listener that accepts connections and never replies keeps FFprobe
-    // waiting on the media URL, so `/api/webplayer/start` stays in flight.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let blackhole = tokio::spawn(async move {
-        let mut held = Vec::new();
-        while let Ok((stream, _)) = listener.accept().await {
-            held.push(stream);
-        }
-    });
-    let request = json!({
+
+    // Always available (no FFmpeg / network dependency): a magnet metadata
+    // lookup sits in resolve_input before any FFmpeg check, so cancelling it
+    // returns 409 promptly without publishing a session.
+    let magnet_request = json!({
         "source": {
-            "id": "slow:0", "providerId": "p", "providerName": "Slow", "title": "Slow",
-            "sourceType": "http", "url": format!("http://{addr}/stream.m3u8"),
+            "id": "slow:magnet", "providerId": "p", "providerName": "Magnet Test", "title": "Magnet",
+            "sourceType": "magnet",
+            "url": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=slow",
+            "infoHash": "0123456789abcdef0123456789abcdef01234567",
             "availability": "available", "compatibility": "supported", "score": 1.0
         },
-        "mediaId": "tt0000002", "type": "movie", "title": "Slow Movie", "startPositionSeconds": 0
+        "mediaId": "tt0000003", "type": "movie", "title": "Magnet Movie", "startPositionSeconds": 0
     });
     let started = std::time::Instant::now();
     let cancel_task = async {
-        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         h.post("/api/webplayer/command", json!({ "action": "cancelStart" })).await
     };
-    let start_task = h.post("/api/webplayer/start", request);
-    let ((start_status, start_body), (cancel_status, cancel_body)) = tokio::join!(start_task, cancel_task);
+    let ((start_status, start_body), (cancel_status, cancel_body)) =
+        tokio::join!(h.post("/api/webplayer/start", magnet_request), cancel_task);
     assert_eq!(cancel_status, StatusCode::OK, "{cancel_body}");
     assert_eq!(start_status, StatusCode::CONFLICT, "{start_body}");
     assert_eq!(start_body["error"]["code"], "conflict");
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
+        started.elapsed() < std::time::Duration::from_secs(8),
         "cancel took {:?}",
         started.elapsed()
     );
@@ -1115,7 +1111,45 @@ async fn embedded_webplayer_start_can_be_cancelled_while_probing() {
     assert_eq!(s, StatusCode::OK, "{body}");
     assert!(body.is_null());
 
-    blackhole.abort();
+    // With FFmpeg present, also prove a stalled FFprobe (blackhole TCP URL) is
+    // killed promptly when the start is cancelled.
+    if h.state.webplayer.ffmpeg_available() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let blackhole = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                held.push(stream);
+            }
+        });
+        let request = json!({
+            "source": {
+                "id": "slow:0", "providerId": "p", "providerName": "Slow", "title": "Slow",
+                "sourceType": "http", "url": format!("http://{addr}/stream.m3u8"),
+                "availability": "available", "compatibility": "supported", "score": 1.0
+            },
+            "mediaId": "tt0000002", "type": "movie", "title": "Slow Movie", "startPositionSeconds": 0
+        });
+        let started = std::time::Instant::now();
+        let cancel_task = async {
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+            h.post("/api/webplayer/command", json!({ "action": "cancelStart" })).await
+        };
+        let ((start_status, start_body), (cancel_status, cancel_body)) =
+            tokio::join!(h.post("/api/webplayer/start", request), cancel_task);
+        assert_eq!(cancel_status, StatusCode::OK, "{cancel_body}");
+        assert_eq!(start_status, StatusCode::CONFLICT, "{start_body}");
+        assert_eq!(start_body["error"]["code"], "conflict");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "ffprobe cancel took {:?}",
+            started.elapsed()
+        );
+        let (_, state) = h.get("/api/webplayer/state").await;
+        assert!(state.is_null(), "cancelled start must not publish a session");
+        blackhole.abort();
+    }
+
     teardown(h).await;
 }
 

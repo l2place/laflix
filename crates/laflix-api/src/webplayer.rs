@@ -840,9 +840,9 @@ impl WebPlayer {
     }
 
     pub async fn start(&self, req: &PlayRequest) -> Result<WebPlayerSession> {
-        let settings = self.db.get_settings().await?;
         // A new start supersedes any still-pending start; the old one unwinds
-        // through its cancellation token instead of holding the gate.
+        // through its cancellation token instead of holding the gate. Register
+        // the start before the first await so an immediate cancelStart works.
         let (generation, cancel) = self.begin_start();
         let _finish = StartFinish { player: self, generation };
         let _gate = self.start_gate.lock().await;
@@ -853,6 +853,10 @@ impl WebPlayer {
         {
             let mut inner = self.inner.lock().await;
             self.stop_locked(&mut inner).await;
+        }
+        let settings = self.db.get_settings().await?;
+        if cancel.is_cancelled() {
+            return Err(cancelled());
         }
 
         let resolved = tokio::select! {
