@@ -4,6 +4,22 @@ LAFLIX plays media through an **external mpv process** it launches and controls 
 
 Sources: `crates/laflix-player`, `crates/laflix-torrent`, `crates/laflix-api/src/player.rs`, `crates/laflix-core/src/models/player.rs`, `frontend/src/pages/PlayerPage.tsx`.
 
+## 0. Embedded in-window player (default)
+
+The frontend plays media inside the app window with an HTML5 `<video>` element; no mpv window is involved.
+
+- **Mode selection.** `POST /api/webplayer/start` resolves the source (direct URL, HLS/DASH URL, local file path, or `librqbit` bridge URL after magnet metadata). HTTP(S) URLs whose path ends in `.mp4`, `.webm`, `.m4v`, `.mov` or `.ogv` use **direct mode** (`<video src>` natively, no FFmpeg). Everything else uses **HLS mode**: FFprobe enumerates streams/duration and FFmpeg writes an event HLS playlist (`index.m3u8` + `seg_*.ts`, 4 s target segments) into `<cache>/hls/<session>/e<epoch>/`.
+- **Codec strategy.** H.264 video and AAC audio are stream-copied; other codecs (HEVC, AV1, VC-1, AC-3, DTS, …) are transcoded with `libx264 -preset veryfast -crf 23` + AAC 160 kbps stereo. Segments are force-aligned every 4 s in transcode mode.
+- **Authenticated HLS.** The playlist/segments are served by `GET /api/webplayer/hls/{sessionId}/e{epoch}/{index.m3u8|seg_NNNNN.ts}` on the loopback API only. hls.js is configured with `xhrSetup` to send the per-run bearer token; file names are strictly validated.
+- **Seeking & audio switching.** Seeking outside the current playlist window, and switching audio tracks, kill the FFmpeg child and restart it at the requested position / audio stream in a **new epoch directory** (`start_offset_seconds` tells the frontend the absolute media time of `video.currentTime === 0`). Audio streams are enumerated by FFprobe (index, codec, channels, language, title); the default picks `playback.preferredAudioLanguage`.
+- **Controls.** Seek bar, ±10 s (Shift ±30 s), play/pause, volume slider + mute, speed (0.5×–2×, pitch preserved), audio-track menu, subtitle menu, fullscreen, stats panel, next episode, auto-hiding overlay. Keyboard: `Space`/`K` toggle, `←/→` ±10 s, `↑/↓` volume, `M` mute, `F` fullscreen, `S` stats, `Esc` closes a menu / exits fullscreen / leaves the player.
+- **Subtitles.** Opening the subtitle menu queries enabled subtitle add-ons (`GET /api/subtitles/...` with the source's `behaviorHints.videoHash`, `videoSize`, `filename`), converts the chosen track to WebVTT via `POST /api/subtitles/convert`, and overlays the active cue parsed from the VTT on the video. The preferred `playback.subtitleLanguage` is auto-selected once per session when a matching track exists.
+- **Progress & history.** The page saves `PUT /api/progress` every 5 seconds and on stop/end, and appends one `POST /api/history` entry per session when playback stops, ends, or the player is left by any route. Completed state uses the same `playback.completedThreshold`.
+- **Torrents.** Magnet/torrent sources start through `laflix-torrent` exactly like the mpv path (uploads disabled, single-file selection, `torrentMaxDownloadKbps` respected). The HUD shows seeders (from the source candidate), live peers, progress and download speed polled from `GET /api/torrents`; `stop` stops the torrent and removes partial files when `torrentStopAfterPlayback` is on.
+- **FFmpeg discovery.** `LAFLIX_FFMPEG_PATH` / `LAFLIX_FFPROBE_PATH`, `PATH`, `%LOCALAPPDATA%\Programs\ffmpeg\bin`, `%ProgramFiles%\ffmpeg\bin`, `C:\ffmpeg\bin`, and common Unix locations. Both binaries are required; without them only direct MP4/WebM URLs play and the player shows an explicit error pointing to Settings.
+- **Not yet wired:** DirectUrl provider `headers` are sealed and forwarded to mpv, but the embedded path does not inject them into FFmpeg/`<video>` yet; `<video>` direct mode only exposes a single default audio track.
+
+
 ## 1. mpv discovery
 
 `discover_mpv()` runs once at backend startup. Order:
@@ -223,7 +239,7 @@ A second Axum server bound to `127.0.0.1:0` (ephemeral), independent of the main
 ## 7. Known limitations
 
 - `.torrent` file URLs are not fetched or parsed. A stream that carries both a `.torrent` URL and an `infoHash` plays via the info hash; one with only a `.torrent` URL fails with `unsupported`.
-- Direct URL provider HTTP headers are sealed in SQLite (`valueSealed`), decrypted by the local API, and forwarded to mpv as `http-header-fields` when the selected source belongs to that provider. Header values are never embedded in `StreamCandidate`. Add-on stream `behaviorHints.bingeGroup` is stored but not used by the engine.
+- Direct URL provider HTTP headers are sealed in SQLite (`valueSealed`), decrypted by the local API, and forwarded to mpv as `http-header-fields` when the selected source belongs to that provider (the embedded player does not apply custom provider headers yet). Header values are never embedded in `StreamCandidate`. Add-on stream `behaviorHints.bingeGroup` is stored but not used by the engine.
 - `torrentListenPort` is stored and validated but the engine listener is fixed at startup on an ephemeral loopback port; the per-start port is ignored (logged at debug level).
 - mpv is discovered once at startup; installing/moving mpv requires a restart.
 - The player drives an external mpv window (`--force-window=yes`); the LAFLIX UI is a full-screen controls overlay that polls `GET /api/player` and sends commands. There is no embedded libmpv video surface, so the mpv window sits above the webview/overlay.

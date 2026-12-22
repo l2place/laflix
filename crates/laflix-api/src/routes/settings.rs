@@ -34,8 +34,8 @@ pub fn validate_settings(mut s: Settings) -> Result<Settings> {
     ) {
         return Err(err("preferredQuality is not a recognized quality"));
     }
-    if !matches!(s.playback.player_engine.as_str(), "auto" | "mpv") {
-        return Err(err("playerEngine must be auto or mpv"));
+    if !matches!(s.playback.player_engine.as_str(), "embedded" | "auto" | "mpv") {
+        return Err(err("playerEngine must be embedded, auto or mpv"));
     }
     if !matches!(s.playback.resume_behavior.as_str(), "always" | "ask" | "never") {
         return Err(err("resumeBehavior must be always, ask or never"));

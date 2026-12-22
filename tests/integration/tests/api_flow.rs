@@ -218,6 +218,26 @@ impl Harness {
     async fn delete(&self, uri: &str) -> (StatusCode, Value) {
         self.call(Method::DELETE, uri, Some(TOKEN), None).await
     }
+
+    /// Raw GET (for HLS playlists/segments): returns status, content-type and bytes.
+    async fn get_raw(&self, uri: &str) -> (StatusCode, String, Vec<u8>) {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes().to_vec();
+        (status, content_type, bytes)
+    }
 }
 
 async fn teardown(h: Harness) {
@@ -260,21 +280,26 @@ async fn auth_bootstrap_and_empty_home() {
     assert_eq!(home["hero"].as_array().unwrap().len(), 0);
     assert_eq!(home["sections"].as_array().unwrap().len(), 0);
 
-    // Playback without mpv configured fails with a clear 503 error body.
-    let (status, body) = h
-        .post(
-            "/api/play",
-            json!({
-                "source": {
-                    "id": "x", "providerId": "p", "providerName": "P", "title": "X",
-                    "sourceType": "http", "url": "https://cdn.example.test/v.mp4",
-                    "availability": "unverified", "compatibility": "supported", "score": 1.0
-                },
-                "mediaId": "tt1000001", "type": "movie", "title": "The Test Movie"
-            }),
-        )
-        .await;
+    assert!(boot["engine"]["ffmpegAvailable"].is_boolean());
+    assert!(boot["engine"].get("ffmpegPath").is_some());
+
+    // Playback without mpv configured fails with a clear 503 error body. When
+    // mpv happens to be installed on the test machine the request would start
+    // a real session, so that branch is only exercised when the engine is absent.
     if !h.state.player.engine_available() {
+        let (status, body) = h
+            .post(
+                "/api/play",
+                json!({
+                    "source": {
+                        "id": "x", "providerId": "p", "providerName": "P", "title": "X",
+                        "sourceType": "http", "url": "https://cdn.example.test/v.mp4",
+                        "availability": "unverified", "compatibility": "supported", "score": 1.0
+                    },
+                    "mediaId": "tt1000001", "type": "movie", "title": "The Test Movie"
+                }),
+            )
+            .await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body["error"]["code"], "unavailable");
         assert!(body["error"]["message"].as_str().unwrap().contains("mpv"));
@@ -283,6 +308,8 @@ async fn auth_bootstrap_and_empty_home() {
     let (_, state) = h.get("/api/player").await;
     assert_eq!(state["status"], "idle");
     assert!(state["session"].is_null());
+    let (_, web_state) = h.get("/api/webplayer/state").await;
+    assert!(web_state.is_null());
 
     teardown(h).await;
 }
@@ -773,6 +800,152 @@ async fn library_collections_progress_backup_and_providers_flow() {
     assert_eq!(wl["total"], 0);
     let (_, settings) = h.get("/api/settings").await;
     assert_eq!(settings["appearance"]["accentColor"], "#E50914"); // defaults restored
+
+    teardown(h).await;
+}
+
+#[tokio::test]
+async fn embedded_webplayer_transcode_seek_audio_flow() {
+    // Requires FFmpeg + FFprobe on the test machine; gracefully skips otherwise.
+    let Some(tools) = laflix_api::webplayer::discover_ffmpeg_tools().await else {
+        eprintln!("skipping embedded webplayer test: ffmpeg/ffprobe not available");
+        return;
+    };
+    let fixture_dir = tempfile::tempdir().unwrap();
+    let mkv = fixture_dir.path().join("Embedded.Test.2024.mkv");
+    let generated = std::process::Command::new(&tools.ffmpeg)
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25",
+            "-f", "lavfi", "-i", "sine=frequency=440",
+            "-f", "lavfi", "-i", "sine=frequency=880",
+            "-t", "6", "-map", "0:v", "-map", "1:a", "-map", "2:a",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-c:a", "aac",
+            "-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=English Dub",
+            "-metadata:s:a:1", "language=fra", "-metadata:s:a:1", "title=French Dub",
+        ])
+        .arg(&mkv)
+        .output();
+    match generated {
+        Ok(out) if out.status.success() => {}
+        _ => {
+            eprintln!("skipping embedded webplayer test: ffmpeg could not generate the fixture (libx264/aac missing?)");
+            return;
+        }
+    }
+
+    let h = setup().await;
+    let request = json!({
+        "source": {
+            "id": "test:local:0", "providerId": "local", "providerName": "Local Test",
+            "title": "Embedded Test", "sourceType": "local", "url": mkv.to_string_lossy(),
+            "availability": "available", "compatibility": "supported", "score": 1.0
+        },
+        "mediaId": "tt7777777", "type": "movie", "title": "Embedded Test", "startPositionSeconds": 0
+    });
+    let (status, started) = h.post("/api/webplayer/start", request).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(started["mode"], "hls");
+    assert_eq!(started["audioTracks"].as_array().unwrap().len(), 2);
+    assert_eq!(started["audioTracks"][0]["title"], "English Dub");
+    assert_eq!(started["ffmpegUsed"], true);
+    let session_id = started["sessionId"].as_str().unwrap().to_string();
+
+    // Poll until the first HLS segment is ready.
+    let mut state = Value::Null;
+    for _ in 0..60 {
+        let (s, body) = h.get("/api/webplayer/state").await;
+        assert_eq!(s, StatusCode::OK);
+        state = body;
+        if state["status"] != "preparing" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert_eq!(state["status"], "ready", "{state}");
+    assert!(state["durationSeconds"].as_f64().unwrap() > 4.0);
+    let playlist_url = state["streamUrl"].as_str().unwrap().to_string();
+
+    // Playlist + first segment are served with auth and correct content types.
+    let (s, ctype, bytes) = h.get_raw(&playlist_url).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(ctype.starts_with("application/vnd.apple.mpegurl"), "{ctype}");
+    let playlist = String::from_utf8_lossy(&bytes).to_string();
+    assert!(playlist.contains("#EXTM3U") && playlist.contains(".ts"), "{playlist}");
+    let segment = playlist
+        .lines()
+        .find(|l| l.trim_end().ends_with(".ts"))
+        .expect("segment line")
+        .trim()
+        .to_string();
+    let (s, ctype, seg_bytes) = h
+        .get_raw(&format!("/api/webplayer/hls/{session_id}/e1/{segment}"))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(ctype.starts_with("video/mp2t"), "{ctype}");
+    assert!(seg_bytes.len() > 1000);
+
+    // Unauthenticated / unknown resource is rejected.
+    let (s, _, _) = h.get_raw("/api/webplayer/hls/not-a-session/e1/index.m3u8").await;
+    assert!(s == StatusCode::NOT_FOUND || s == StatusCode::FORBIDDEN || s == StatusCode::UNAUTHORIZED);
+
+    // Seek restarts FFmpeg in a new epoch at the requested offset.
+    let (s, seeked) = h
+        .post("/api/webplayer/command", json!({ "action": "seek", "positionSeconds": 2.5 }))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{seeked}");
+    assert_eq!(seeked["epoch"], 2);
+    assert!((seeked["startOffsetSeconds"].as_f64().unwrap() - 2.5).abs() < 1e-6);
+    assert!(seeked["streamUrl"].as_str().unwrap().contains("/e2/index.m3u8"));
+    let mut ready = false;
+    for _ in 0..60 {
+        let (_, body) = h.get("/api/webplayer/state").await;
+        if body["status"] == "ready" && body["epoch"] == 2 {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert!(ready, "epoch 2 never became ready");
+    let (s, _, bytes) = h.get_raw(seeked["streamUrl"].as_str().unwrap()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&bytes).contains(".ts"));
+
+    // Switch to the French audio dub (new epoch, selected flag moves).
+    let french_index = state["audioTracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["language"] == "fra")
+        .and_then(|t| t["index"].as_i64())
+        .expect("french track");
+    let (s, audio) = h
+        .post(
+            "/api/webplayer/command",
+            json!({ "action": "setAudio", "index": french_index, "positionSeconds": 1.0 }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{audio}");
+    assert_eq!(audio["epoch"], 3);
+    let selected: Vec<&Value> = audio["audioTracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["selected"] == true)
+        .collect();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["title"], "French Dub");
+
+    // Stop clears the session and removes the HLS cache directory.
+    let (s, stopped) = h.post("/api/webplayer/command", json!({ "action": "stop" })).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(stopped.is_null());
+    let (_, state_after) = h.get("/api/webplayer/state").await;
+    assert!(state_after.is_null());
+    let (s, _, _) = h.get_raw(&playlist_url).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let hls_dir = h.state.paths.cache_dir.join("hls").join(&session_id);
+    assert!(!hls_dir.exists(), "HLS temp dir should be cleaned on stop");
 
     teardown(h).await;
 }

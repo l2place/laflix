@@ -23,7 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/favorites/{media_type}/{id}", delete(remove_favorite))
         .route("/api/progress", get(list_progress).put(put_progress))
         .route("/api/progress/{media_type}/{id}", get(get_progress).delete(delete_progress))
-        .route("/api/history", get(list_history).delete(clear_history))
+        .route("/api/history", get(list_history).post(add_history).delete(clear_history))
         .route("/api/history/{id}", delete(delete_history))
         .route("/api/collections", get(list_collections).post(create_collection))
         .route(
@@ -276,6 +276,61 @@ async fn delete_progress(
 #[derive(Debug, Deserialize)]
 struct HistoryQuery {
     limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryAddRequest {
+    media_id: String,
+    #[serde(rename = "type")]
+    media_type: String,
+    title: String,
+    #[serde(default)]
+    poster: Option<String>,
+    #[serde(default)]
+    episode_id: Option<String>,
+    #[serde(default)]
+    season: Option<u32>,
+    #[serde(default)]
+    episode: Option<u32>,
+    #[serde(default)]
+    episode_title: Option<String>,
+    #[serde(default)]
+    duration_seconds: Option<f64>,
+    #[serde(default)]
+    completed: bool,
+}
+
+async fn add_history(State(state): State<AppState>, Json(body): Json<HistoryAddRequest>) -> ApiResult<Json<Value>> {
+    validate_media_ids(&body.media_id, &body.media_type).map_err(ApiError::from)?;
+    let title: String = body.title.trim().chars().take(300).collect();
+    if title.is_empty() {
+        return Err(ApiError(LaflixError::Validation("history title is required".into())));
+    }
+    if let Some(d) = body.duration_seconds {
+        if !d.is_finite() || d < 0.0 {
+            return Err(ApiError(LaflixError::InvalidInput(
+                "durationSeconds must be a finite non-negative number".into(),
+            )));
+        }
+    }
+    let id = state
+        .db
+        .add_history(&laflix_database::HistoryInput {
+            media_id: body.media_id,
+            media_type: body.media_type,
+            title,
+            poster: body.poster,
+            episode_id: body.episode_id,
+            season: body.season,
+            episode: body.episode,
+            episode_title: body.episode_title,
+            duration_seconds: body.duration_seconds,
+            completed: body.completed,
+        })
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({ "added": true, "id": id })))
 }
 
 async fn list_history(

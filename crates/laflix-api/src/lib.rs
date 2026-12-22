@@ -10,6 +10,7 @@ pub mod error;
 pub mod player;
 pub mod routes;
 pub mod secrets;
+pub mod webplayer;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,6 +36,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::adapters::DbMetadataCache;
 use crate::player::PlayerController;
+use crate::webplayer::WebPlayer;
 
 pub const APP_NAME: &str = "LAFLIX";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -49,6 +51,8 @@ pub struct AppState {
     pub metadata: Arc<MetadataEngine>,
     pub torrent: Option<Arc<TorrentEngine>>,
     pub player: Arc<PlayerController>,
+    /// In-window (embedded) playback engine backed by FFmpeg HLS / direct video.
+    pub webplayer: Arc<WebPlayer>,
     pub token: Arc<String>,
     /// AES-256-GCM key from `<data_dir>/secret.key`, used to seal provider
     /// credentials (HTTP headers) at rest in SQLite.
@@ -119,6 +123,24 @@ impl AppState {
         ));
         player.bind_self();
 
+        let webplayer_ffmpeg = webplayer::discover_ffmpeg_tools().await;
+        match &webplayer_ffmpeg {
+            Some(tools) => tracing::info!(
+                ffmpeg = %tools.ffmpeg.display(),
+                version = tools.version.as_deref().unwrap_or("unknown"),
+                "ffmpeg located for embedded playback"
+            ),
+            None => tracing::warn!(
+                "ffmpeg was not found; embedded playback will only support direct MP4/WebM URLs"
+            ),
+        }
+        let webplayer = Arc::new(WebPlayer::new(
+            db.clone(),
+            torrent.clone(),
+            paths.clone(),
+            webplayer_ffmpeg,
+        ));
+
         // Background health checks (bounded, only when auto-check is enabled).
         if settings.addons.auto_check_updates {
             let addons_bg = addons.clone();
@@ -142,6 +164,7 @@ impl AppState {
             metadata,
             torrent,
             player,
+            webplayer,
             token: Arc::new(token),
             secret_key,
             started_at: Utc::now(),

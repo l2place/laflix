@@ -642,8 +642,73 @@ export interface BootstrapResponse {
     mpvVersion: string | null;
     torrentAvailable: boolean;
     uploadEnabled: false;
+    ffmpegAvailable: boolean;
+    ffmpegPath: string | null;
+    ffmpegVersion: string | null;
   };
   paths: { dataDir: string; cacheDir: string; downloadDir: string };
+}
+
+/* --------------------------------------------------------- embedded player */
+
+export interface WebAudioTrack {
+  index: number;
+  title: string | null;
+  language: string | null;
+  codec: string | null;
+  channels: number | null;
+  selected: boolean;
+}
+
+export interface WebPlayerSession {
+  sessionId: string;
+  mode: 'direct' | 'hls';
+  status: 'preparing' | 'ready' | 'error' | string;
+  streamUrl: string;
+  startOffsetSeconds: number;
+  durationSeconds: number;
+  audioTracks: WebAudioTrack[];
+  mediaId: string;
+  mediaType: string;
+  title: string;
+  poster: string | null;
+  background: string | null;
+  episodeId: string | null;
+  season: number | null;
+  episode: number | null;
+  episodeTitle: string | null;
+  providerId: string;
+  providerName: string;
+  sourceType: SourceType;
+  sourceTitle: string;
+  quality: string | null;
+  seeders: number | null;
+  behaviorHints: StreamBehaviorHints;
+  nextEpisode: NextEpisodeRef | null;
+  resumedFrom: number | null;
+  error: string | null;
+  startedAt: string;
+  epoch: number;
+  ffmpegUsed: boolean;
+  torrentId: string | null;
+}
+
+export type WebPlayerCommand =
+  | { action: 'seek'; positionSeconds: number }
+  | { action: 'setAudio'; index: number; positionSeconds?: number }
+  | { action: 'stop' };
+
+export interface HistoryAddRequest {
+  mediaId: string;
+  type: string;
+  title: string;
+  poster?: string | null;
+  episodeId?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  episodeTitle?: string | null;
+  durationSeconds?: number | null;
+  completed?: boolean;
 }
 
 export interface BackupPayload {

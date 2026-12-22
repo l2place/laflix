@@ -223,6 +223,13 @@
     -webkit-mask-image: linear-gradient(to right, black 88%, transparent 100%);
   }
 
+  /* Off-screen rows are skipped by the renderer until scrolled near; keeps
+     long homepages with many poster rows smooth to scroll. */
+  .row-perf {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 340px;
+  }
+
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -265,6 +272,39 @@ body[data-tv='true'] .section-title {
 body[data-tv='true'] .row-scroller {
   scroll-padding-left: 3.2vw;
   gap: 1.35rem;
+}
+
+/* Embedded player range sliders (seek + volume) */
+.player-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+}
+.player-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: none;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+}
+.player-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: none;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+}
+.player-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 
 /* Subtle film-grain layer used on hero + auth-less surfaces */

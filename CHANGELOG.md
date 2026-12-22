@@ -12,6 +12,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository infrastructure: README, docs set (`docs/ARCHITECTURE.md`, `API.md`, `ADDONS.md`, `PROVIDERS.md`, `PLAYBACK.md`, `SECURITY.md`, `DEVELOPMENT.md`, `TESTING.md`, `ANDROID_TV.md`, `IMPLEMENTATION_STATUS.md`, `ROADMAP.md`), setup/dev/build/test scripts, GitHub Actions CI, issue and PR templates, Dependabot configuration.
 - Android TV shell source scaffold under `apps/android/` (Kotlin + WebViewAssetLoader + `LaflixAndroid` JS bridge). Not compiled or tested yet.
 
+## [0.2.0] - 2026-12-22
+
+### Added
+
+- **Embedded in-window player (new default engine)**: playback happens inside the app window via HTML5 `<video>` + hls.js. Direct MP4/WebM/OGV URLs play natively; HLS, DASH, MKV/HEVC files, torrents and local files are converted by FFmpeg into a local event-HLS playlist served from the authenticated API (`/api/webplayer/*`). FFmpeg/FFprobe are auto-discovered (`PATH`, common folders, `LAFLIX_FFMPEG_PATH` / `LAFLIX_FFPROBE_PATH`).
+- **Full embedded controls**: cinematic auto-hiding overlay with seek bar, ±10 s skip (Shift ±30 s), play/pause, volume slider + mute, playback speed 0.5×–2×, audio-track (dub) switching (FFprobe enumerates every embedded audio stream and FFmpeg restarts on the selected one), external subtitle tracks from add-ons converted to WebVTT and overlaid, fullscreen, keyboard shortcuts (`←/→`, `↑/↓`, `m`, `f`, `s`, `k`, `Esc`), next-episode hand-off, resume position, and a live stats panel.
+- **Torrent HUD in the embedded player**: seeders from the selected source, live peer count, download speed, percent and bytes, and `↑ 0 B/s` while streaming through the FFmpeg HLS pipeline.
+- **New API surface**: `POST /api/webplayer/start`, `GET /api/webplayer/state`, `POST /api/webplayer/command` (`seek`, `setAudio`, `stop`), `GET /api/webplayer/hls/{sessionId}/{epoch}/{file}`, and `POST /api/history`; `/api/bootstrap` now reports `ffmpegAvailable`, `ffmpegPath`, `ffmpegVersion`.
+- **Settings**: `playback.playerEngine` accepts `embedded` (new default), `auto` (embedded with mpv fallback) and `mpv`; Settings → Playback shows FFmpeg engine status alongside mpv and torrent.
+
+### Changed
+
+- Home page payloads are capped at 24 items per row; rows now use CSS `content-visibility` and memoized cards, cutting the DOM in half and making homepage scrolling smooth (measured 60 steps at ~62 fps, 23 ms worst frame gap in headless Chrome).
+- The legacy mpv player remains available as an optional external engine; its IPC engine and tests are unchanged.
+- Embedded playback persists progress every 5 s plus on stop/end and appends watch-history entries (same SQLite tables as the mpv engine).
+
+### Verified
+
+- Chrome end-to-end (`frontend/scripts/e2e-webplayer.mjs`): embedded HLS playback, pause/resume, keyboard seek, speed, mute, audio-dub switch, OpenSubtitles subtitle overlay, stats panel, direct MP4 mode, terminate + cleanup, progress/history persistence; optional live-torrent phase verified seeders/peers HUD with a public-domain magnet.
+- Rust: `laflix-api` webplayer unit tests (URL classification, safe HLS file names, FFprobe JSON parsing, audio selection, playlist readiness) plus a real FFmpeg integration test (`laflix-it`) covering start → playlist/segment serving → seek epoch → audio switch → stop/cache cleanup.
+- `cargo test --workspace --exclude laflix-desktop --locked`, `tsc --noEmit`, Vitest and `vite build` all clean.
+
 ## [0.1.0] - 2026-12-22
 
 First public release of LAFLIX: a local-first, open-source streaming shell. No content is bundled.

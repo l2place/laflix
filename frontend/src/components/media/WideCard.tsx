@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { Play, Plus, Check, Star } from 'lucide-react';
 import type { MediaSummary } from '@/types/api';
@@ -6,7 +7,7 @@ import { cn, formatRating, mediaYear } from '@/lib/utils';
 import { useToggleWatchlist } from '@/hooks/useMediaActions';
 
 /** Landscape card for wide rows (Trending Now, New Releases, Continue Watching fallback). */
-export function WideCard({ media, className }: { media: MediaSummary; className?: string }) {
+export const WideCard = memo(function WideCard({ media, className }: { media: MediaSummary; className?: string }) {
   const toggleWatchlist = useToggleWatchlist();
   const rating = formatRating(media.imdbRating);
   const year = mediaYear(media);
@@ -79,4 +80,4 @@ export function WideCard({ media, className }: { media: MediaSummary; className?
       ) : null}
     </div>
   );
-}
+});

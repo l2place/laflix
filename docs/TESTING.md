@@ -1,6 +1,6 @@
 # Testing
 
-LAFLIX has five layers of verification: Rust unit/integration tests, frontend typecheck + Vitest, an optional Playwright-based UI audit, an E2E playback flow script, and an interactive UI flow script. This document covers how to run each and what was actually verified live versus unit-tested.
+LAFLIX has six layers of verification: Rust unit/integration tests, frontend typecheck + Vitest, a Playwright UI audit, an interactive UI flow script, an embedded-player E2E script and an mpv-engine E2E flow script. This document covers how to run each and what was actually verified live versus unit-tested.
 
 ## 1. Rust workspace tests
 
@@ -24,10 +24,10 @@ cargo test --workspace --exclude laflix-desktop --locked
 | `laflix-resolver` | 21 | capabilities, compatibility notes, scoring terms, dedupe, recommendation rules, deterministic ordering, tie-breaks |
 | `laflix-addons` | 34 | manifest URL normalisation, manifest validation limits, resource URLs/extra encoding, stream/subtitle parsing, catalog/meta/search/discovery normalisation, client caps & permissions, manager install/update/health, registry filtering/ordering/verification |
 | `laflix-metadata` | 19 | cache keys, filters, search merge/completeness, meta fallback merge, catalog resolution, timeouts, discover extras |
-| `laflix-api` | 8 | settings validation/normalisation, upload-cap forcing, player helpers, provider header sealing/opening (round-trip, idempotence, wrong key, legacy plaintext) |
-| `laflix-it` (integration) | 4 | auth + bootstrap + empty home, add-on install/health/permission/disable/remove, catalog/meta/search/streams/subtitles, library/collections/progress/settings validation/providers/backup/storage/privacy reset, SSRF block for loopback add-ons when opt-in is off |
+| `laflix-api` | 13 | settings validation/normalisation, upload-cap forcing, player helpers, provider header sealing/opening, embedded webplayer helpers (direct-URL classification, safe HLS file names, FFprobe JSON parsing, audio-track selection, playlist readiness) |
+| `laflix-it` (integration) | 5 | auth + bootstrap + empty home, add-on install/health/permission/disable/remove, catalog/meta/search/streams/subtitles, library/collections/progress/settings validation/providers/backup/storage/privacy reset, SSRF block for loopback add-ons when opt-in is off, embedded webplayer transcode/seek/audio-switch/stop with real FFmpeg (skips cleanly when FFmpeg is absent) |
 
-This is why the README says **"300+ Rust tests"** — the counts above sum to 304 on the 0.1.0 branch. Exact counts change as tests are added; run `cargo test --workspace --exclude laflix-desktop` for the authoritative number on your checkout. The frontend suite adds Vitest component/unit tests under `frontend/src/test/` (37 tests in 4 files at 0.1.0: formatting helpers, API bootstrap/request behaviour, brand/controls/poster-card/rows, and source/episode helpers).
+This is why the README says **"300+ Rust tests"** — the counts above sum to 310 on the 0.2.0 branch. Exact counts change as tests are added; run `cargo test --workspace --exclude laflix-desktop` for the authoritative number on your checkout. The frontend suite adds Vitest component/unit tests under `frontend/src/test/` (40 tests in 5 files at 0.2.0: formatting helpers, API bootstrap/request behaviour, brand/controls/poster-card/rows, source/episode helpers, and the WebVTT subtitle parser used by the embedded player overlay).
 
 Useful focused runs:
 
@@ -128,6 +128,27 @@ node scripts/e2e-ui.mjs            # base http://127.0.0.1:5173 (or pass a URL)
 
 It needs the backend (with the add-on registry reachable), the Vite dev server, four curated add-ons installed, and `dev-port`/`dev-token` in `.laflix-dev` (or `LAFLIX_DEV_DIR`). Screenshots go to `frontend/.ui-audit/ui-*.png`. The script leaves the backend close to its starting state (the test collection and the temporary YouTube install are removed; settings are restored).
 
+### Embedded player flow (`frontend/scripts/e2e-webplayer.mjs`)
+
+End-to-end verification of the default in-window player in a real Google Chrome (H.264/AAC-capable) instance:
+
+1. Starts an embedded HLS session for a generated 30 s, two-audio-track MKV and opens `/player`; asserts the `<video>` element decodes frames and plays inside the same page.
+2. Pause/resume, position freeze while paused, `ArrowLeft`/`ArrowRight` ±10 s, speed menu → `playbackRate = 1.25`, mute/unmute.
+3. Audio-dub switch to the French track: FFmpeg restarts in a new epoch, `audioTracks[].selected` moves and the reattached hls.js stream resumes playing.
+4. Subtitle menu lists OpenSubtitles v3 tracks, loads one converted to WebVTT and marks it selected; stats panel shows the embedded engine, audio track and subtitle state.
+5. Stop → `GET /api/webplayer/state` becomes `null`, progress + history rows are persisted, HLS cache directory removed.
+6. Direct mode: a generated MP4 served from a tiny local Node HTTP server starts as `mode=direct` (no FFmpeg), plays in `<video>` and seeks instantly.
+7. Optional (`LAFLIX_E2E_TORRENT=1`): starts a magnet source from an installed add-on, waits until the FFmpeg HLS playlist is ready while downloading, then asserts on-screen playback and the HUD containing `Seeds`, `Peers` and progress.
+
+```bash
+cd frontend
+node scripts/e2e-webplayer.mjs http://127.0.0.1:5173
+LAFLIX_E2E_TORRENT=1 node scripts/e2e-webplayer.mjs http://127.0.0.1:5173   # with a seeded magnet + network
+```
+
+Requirements: backend + Vite dev server, FFmpeg/FFprobe available to the backend, Google Chrome/Chromium (set `CHROME_PATH` if it is not in a standard location), and OpenSubtitles v3 installed for the subtitle check. The fixture MKV/MP4 files are generated automatically under `<repo>/.laflix-dev/webtest/`.
+
+
 ## 5. What was verified live vs. unit-tested vs. not verified
 
 Verified against live services / real processes on the development machine (Windows, Rust 1.100.1, Node 24, mpv 0.42.0 via `LAFLIX_MPV_PATH`):
@@ -140,12 +161,17 @@ Verified against live services / real processes on the development machine (Wind
 - **LocalLibrary provider** via the API: matched `Interstellar.2014.1080p.BluRay.mp4`, matched `Game.of.Thrones.S01E01.1080p.mkv` for S01E01 and rejected it for S01E02.
 - **Tauri 2 desktop shell**: `cargo build -p laflix-desktop` produced `laflix.exe`; launching it opened the “LAFLIX” window, rendered the onboarding UI, invoked `api_bootstrap`, and the webview successfully requested `/api/home` and `/api/settings` from the local API.
 - **UI pages** render with zero console errors in `ui-audit.mjs` (15 page targets) and the interactive `e2e-ui.mjs` flow passed.
-- **Rust and frontend suites**: 304 Rust tests, 37 Vitest tests, `tsc --noEmit` clean, `vite build` clean.
+- **Embedded in-window player** (`e2e-webplayer.mjs` in Chrome): HLS/MKV playback inside the page, pause/resume, keyboard seek, 1.25× speed, mute, audio-dub switch, OpenSubtitles track overlay selection, stats panel, progress + history persistence and cache cleanup; direct MP4 mode with instant local seek; optional live-torrent phase verified the seeders/peers HUD (e.g. `Seeds 2 Peers 1 ↑ 0 B/s`) and playback from a public-domain magnet.
+- **Homepage scrolling**: 16 rows capped at 24 items, 316 items total, content-visibility on off-screen rows and memoized cards — measured ~62 fps over 60 scripted scroll steps with a 23 ms worst frame gap in headless Chrome.
+- **Rust and frontend suites**: 310 Rust tests, 40 Vitest tests, `tsc --noEmit` clean, `vite build` clean.
 - **Rest of the stack as exercised by unit/integration tests**: add-on client/manager/registry parsing, metadata engine, resolver, providers, torrent engine/bridge, player discovery/IPC (fake-mpv duplex streams), subtitles parser, database, security primitives and the black-box API integration suite.
 
 Not verified live in this environment (flagged honestly):
 
-- **Tauri installer bundling** (`npx @tauri-apps/cli@2 build` — NSIS/MSI/dmg/deb/AppImage); only `cargo build -p laflix-desktop` and a direct launch of the debug binary were run. CI defines `cargo check -p laflix-desktop` after building the frontend.
+- **Tauri installer bundling** (`npx @tauri-apps/cli@2 build` — NSIS/MSI/dmg/deb/AppImage): not re-run as part of the 0.2.0 automated checks (0.1.0 installers were built and launched; CI defines `cargo check -p laflix-desktop` after building the frontend).
+- **Embedded playback inside the Tauri WebView2 runtime** — verified in Google Chrome (same Chromium media stack); the WebView2 path was not driven by an automated test here.
+- **Subtitle cue overlay on screen** — VTT parsing is unit-tested and track selection/loading is covered by `e2e-webplayer.mjs`; an active cue was not visually asserted (the synthetic test clip has no cue at the sampled time).
+- **Provider headers in embedded playback** — DirectUrl headers are applied to mpv only; the embedded FFmpeg/direct path does not send them yet.
 - **Android TV shell** (`apps/android/`) — never compiled or run (no Android SDK in this environment); the JNI native library does not exist yet.
 - **Third-party stream add-ons driven through the live UI** — the live playback check used a DirectUrl provider and a public-domain magnet surfaced through the API; WatchHub returned no results in this region.
 - **Registry entries beyond what the installed add-on exposed during the live check** — the registry only lists what its live verification fetch could reach; WatchHub depends on region.

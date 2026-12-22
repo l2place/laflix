@@ -47,6 +47,7 @@ page.on('console', (m) => {
 });
 
 let failed = 0;
+let originalSettings = null;
 function check(name, cond, detail = '') {
   if (cond) console.log(`  PASS  ${name}${detail ? ` — ${detail}` : ''}`);
   else {
@@ -56,9 +57,18 @@ function check(name, cond, detail = '') {
 }
 
 try {
+  // The legacy flow exercises the mpv engine; embedded playback has its own
+  // script (e2e-webplayer.mjs). Force mpv for this run and restore afterwards.
+  originalSettings = await api('/api/settings');
+  await api('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ ...originalSettings, playback: { ...originalSettings.playback, playerEngine: 'mpv' } }),
+  });
+
   // Ensure a playback session is not lingering from a previous run, and seed a
   // resume point so the resume assertions are deterministic on a fresh profile.
   await api('/api/player/command', { method: 'POST', body: JSON.stringify({ action: 'stop' }) }).catch(() => {});
+  await api('/api/webplayer/command', { method: 'POST', body: JSON.stringify({ action: 'stop' }) }).catch(() => {});
   const seeded = await api('/api/progress/movie/tt0816692').catch(() => ({ progress: null }));
   if (!seeded?.progress || seeded.progress.completed || seeded.progress.positionSeconds < 30) {
     await api('/api/progress', {
@@ -91,10 +101,15 @@ try {
   // Wait for navigation to the player page (auto-start with supported source).
   await page.waitForURL('**/player', { timeout: 60000 });
   console.log('  navigated to', page.url());
-  await page.waitForTimeout(2500);
-  await page.screenshot({ path: path.join(outDir, 'e2e-03-player-initial.png') });
-
   let state = await api('/api/player');
+  for (let i = 0; i < 30; i += 1) {
+    if (state.session && ['playing', 'paused'].includes(state.status)) break;
+    await page.waitForTimeout(400);
+    state = await api('/api/player');
+  }
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: path.join(outDir, 'e2e-03-player-initial.png') });
+  state = await api('/api/player');
   check('player has an active session', Boolean(state.session), state.session?.sourceTitle || '');
   check('mpv engine reported available', state.engineAvailable === true, state.engineVersion || '');
   check('session media is Interstellar', state.session?.mediaId === 'tt0816692');
@@ -190,6 +205,9 @@ try {
   failed++;
 } finally {
   await browser.close();
+  if (originalSettings) {
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify(originalSettings) }).catch(() => {});
+  }
 }
 
 console.log(failed === 0 ? '\nE2E FLOW: ALL CHECKS PASSED' : `\nE2E FLOW: ${failed} CHECK(S) FAILED`);

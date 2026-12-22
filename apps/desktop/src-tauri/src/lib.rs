@@ -159,6 +159,7 @@ pub fn run() {
             if let Ok(mut slot) = app_handle.state::<std::sync::Mutex<Option<AppState>>>().lock() {
                 if let Some(state) = slot.take() {
                     let _ = tauri::async_runtime::block_on(async move {
+                        let _ = tokio::time::timeout(Duration::from_secs(4), state.webplayer.shutdown()).await;
                         let _ = tokio::time::timeout(Duration::from_secs(4), state.player.shutdown()).await;
                         if let Some(torrent) = &state.torrent {
                             let _ = tokio::time::timeout(Duration::from_secs(4), torrent.stop_all(true)).await;

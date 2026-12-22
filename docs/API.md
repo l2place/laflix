@@ -83,7 +83,7 @@ Malformed JSON bodies or query parameters are rejected by Axum's extractors (HTT
 ```json
 {
   "appName": "LAFLIX",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "apiVersion": "1",
   "status": {
     "addonsInstalled": 3,
@@ -100,14 +100,17 @@ Malformed JSON bodies or query parameters are rejected by Axum's extractors (HTT
     "mpvPath": "C:\\Program Files\\mpv\\mpv.exe",
     "mpvVersion": "mpv 0.38.0",
     "torrentAvailable": true,
-    "uploadEnabled": false
+    "uploadEnabled": false,
+    "ffmpegAvailable": true,
+    "ffmpegPath": "C:\\ffmpeg\\bin\\ffmpeg.exe",
+    "ffmpegVersion": "ffmpeg version …"
   },
   "paths": { "dataDir": "…", "cacheDir": "…", "downloadDir": "…" },
   "startedAt": "2026-12-22T12:00:00Z"
 }
 ```
 
-`uploadEnabled` is always `false`.
+`uploadEnabled` is always `false`. `engine.ffmpegAvailable/ffmpegPath/ffmpegVersion` report the FFmpeg tools used by the default embedded player.
 
 ## Home
 
@@ -319,6 +322,34 @@ Commands other than `stop` require an active session, otherwise 503 `unavailable
 
 `PlayerState` fields: `engineAvailable`, `engineName` (`"mpv"`), `enginePath`, `engineVersion`, `status` (`idle|loading|playing|paused|ended|error`), `session` (`PlaybackSessionInfo | null`: `sessionId`, `mediaId`, `mediaType`, `title`, `poster`, `background`, `episodeId`, `season`, `episode`, `episodeTitle`, `providerId`, `providerName`, `sourceType`, `sourceTitle`, `quality`, `behaviorHints`, `engine`, `streamUrl`, `startedAt`, `resumedFrom`, `nextEpisode`), `paused`, `positionSeconds`, `durationSeconds`, `volume`, `muted`, `speed`, `fullscreen`, `videoWidth`, `videoHeight`, `droppedFrames`, `cacheSeconds`, `tracks` (`{ id, kind: video|audio|subtitle, title, lang, codec, selected, external, default }[]`), `aspectRatio`, `error`, `updatedAt`.
 
+## Embedded player (`/api/webplayer/*`)
+
+Used by the default in-window player (HTML5 `<video>` + hls.js). Auth is required for every route including HLS files.
+
+| Method | Path | Body / Query | Response |
+| --- | --- | --- | --- |
+| POST | `/api/webplayer/start` | `PlayRequest` (same shape as `/api/play`) | `WebPlayerSession` (mode `direct` or `hls`, status `preparing`/`ready`) |
+| GET | `/api/webplayer/state` | — | `WebPlayerSession` or `null` |
+| POST | `/api/webplayer/command` | `WebPlayerCommand` | `WebPlayerSession` for `seek`/`setAudio`, `null` for `stop` |
+| GET | `/api/webplayer/hls/{sessionId}/e{epoch}/{file}` | `index.m3u8` or `seg_NNNNN.ts` | HLS playlist (`application/vnd.apple.mpegurl`, `no-store`) or MPEG-TS segment (`video/mp2t`) |
+| POST | `/api/history` | `HistoryAddRequest` | `{ "added": true, "id": number }` (appends a watch-history row; used by the embedded player) |
+
+`WebPlayerCommand` (internally tagged by `action`):
+
+```json
+{ "action": "seek", "positionSeconds": 1234.5 }
+{ "action": "setAudio", "index": 2, "positionSeconds": 640.0 }
+{ "action": "stop" }
+```
+
+`WebPlayerSession` fields: `sessionId`, `mode` (`direct` | `hls`), `status` (`preparing` | `ready` | `error`), `streamUrl` (remote URL in direct mode or `/api/webplayer/hls/<sid>/e<epoch>/index.m3u8`), `startOffsetSeconds` (absolute media time of `video.currentTime = 0`), `durationSeconds`, `audioTracks[]` (`index`, `title`, `language`, `codec`, `channels`, `selected`), media fields (`mediaId`, `mediaType`, `title`, `poster`, `background`, `episodeId`, `season`, `episode`, `episodeTitle`), provider fields (`providerId`, `providerName`, `sourceType`, `sourceTitle`, `quality`, `seeders`), `behaviorHints`, `nextEpisode`, `resumedFrom`, `error`, `startedAt`, `epoch`, `ffmpegUsed`, `torrentId`.
+
+- Direct mode is chosen for HTTP(S) `.mp4/.webm/.m4v/.mov/.ogv` URLs; no FFmpeg is involved and `audioTracks` contains one default track.
+- HLS mode requires FFmpeg + FFprobe (503 `unavailable` otherwise) and clears any previous session, torrent and HLS cache directory on `start`/`stop`.
+- `seek`/`setAudio` restart FFmpeg in a new `epoch` directory; the client reattaches the new `streamUrl` and maps `startOffsetSeconds` onto the absolute timeline.
+- HLS file names are validated (`index.m3u8` or `seg_<digits>.ts`); requests for inactive sessions or missing segments return 404.
+
+
 ## Library, progress, history & collections
 
 ### Library
@@ -349,9 +380,10 @@ Commands other than `stop` require an active session, otherwise 503 `unavailable
 
 ### History
 
-| Method | Path | Query | Response |
+| Method | Path | Body / Query | Response |
 | --- | --- | --- | --- |
-| GET | `/api/history` | `limit` (default 100, clamped 1–1000) | `WatchHistoryEntry[]` |
+| POST | `/api/history` | Body: `{ mediaId, type, title, poster?, episodeId?, season?, episode?, episodeTitle?, durationSeconds?, completed? }` | `{ "added": true, "id": number }` |
+| GET | `/api/history` |
 | DELETE | `/api/history` | — | `{ "cleared": number }` |
 | DELETE | `/api/history/{id}` | — | `{ "removed": boolean }` |
 
@@ -421,7 +453,7 @@ Validation (`400 validation_failed` unless noted): `name` non-empty and ≤ 80 c
 | Section | Fields (defaults) | Rules |
 | --- | --- | --- |
 | `general` | `language` (`"en"`), `defaultPage` (`"home"`), `startupBehavior` (`"home"`), `resumeLastSession` (`false`) | language 1–16 chars; defaultPage `home|discover|library`; startupBehavior `home|restore_last`. |
-| `playback` | `preferredQuality` (`"auto"`), `preferredAudioLanguage` (`"en"`), `subtitleLanguage` (`""`), `playerEngine` (`"auto"`), `resumeBehavior` (`"always"`), `autoPlayNext` (`true`), `subtitleScale` (`100`), `completedThreshold` (`92`) | quality `auto|4k|2160p|1080p|720p|480p`; engine `auto|mpv`; resume `always|ask|never`; scale 75–200; threshold 80–99. |
+| `playback` | `preferredQuality` (`"auto"`), `preferredAudioLanguage` (`"en"`), `subtitleLanguage` (`""`), `playerEngine` (`"embedded"`), `resumeBehavior` (`"always"`), `autoPlayNext` (`true`), `subtitleScale` (`100`), `completedThreshold` (`92`) | quality `auto|4k|2160p|1080p|720p|480p`; engine `embedded|auto|mpv` (`embedded` is default; `auto` falls back to mpv when embedded start fails); resume `always|ask|never`; scale 75–200; threshold 80–99. |
 | `streaming` | `autoSelectSource` (`true`), `maxQuality` (`"auto"`), `preferredLanguages` (`["en"]`), `sourcePreferences` (default order), `torrentDownloadDir` (`""`), `torrentMaxDownloadKbps` (`null`), `torrentMaxUploadKbps` (`0`), `torrentListenPort` (`null`), `torrentStopAfterPlayback` (`true`), `torrentPieceDeadlineMs` (`30000`), `addonTimeoutSeconds` (`20`) | maxQuality as above; languages deduped/trimmed, cap 12, each ≤ 24 chars; sourcePreferences deduped, default if empty; download dir ≤ 500 chars; download cap `null` or 64..=10 000 000; **upload cap forced to 0**; listen port `null` or 1024–65535; piece deadline clamped 5000–120000; add-on timeout clamped 5–120. |
 | `addons` | `autoCheckUpdates` (`true`), `healthCheckIntervalMinutes` (`120`), `allowLocalNetworkAddons` (`false`) | interval clamped 5–1440; timeout/local-network changes take effect after restart. |
 | `appearance` | `theme` (`"dark"`), `accentColor` (`"#E50914"`), `posterSize` (`"md"`), `reduceMotion` (`false`), `tvMode` (`"auto"`), `showTitlesOnCards` (`true`), `backdropQuality` (`"high"`) | theme `dark|black`; accent `#RRGGBB` (uppercased); posterSize `sm|md|lg`; tvMode `auto|on|off`; invalid backdropQuality falls back to `high`. |

@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>Open-source cinematic streaming shell — bring your own sources.</strong><br>
-  Rust core · Local-first SQLite library · Stremio-compatible add-ons · mpv playback · Tauri 2 desktop shell
+  Rust core · Local-first SQLite library · Stremio-compatible add-ons · embedded in-window player · Tauri 2 desktop shell
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@ LAFLIX is an open-source, local-first media streaming application. It is a **she
 
 - **Metadata and catalogs** come from Stremio-compatible add-ons you install (for example the Cinemeta catalog and metadata add-on).
 - **Streams** come from installed add-ons that expose a `stream` resource, from **Direct URL** providers you configure, or from **Local Library** folders scanned on your machine.
-- **Playback** is handed to your local [mpv](https://mpv.io/) installation over JSON IPC. mpv is not bundled or installed by LAFLIX.
+- **Playback** runs **inside the app window** by default: the embedded player plays direct MP4/WebM URLs natively and uses a local FFmpeg-backed HLS stream (with hls.js) for HLS, DASH, MKV/HEVC files, torrents and local media. An optional external [mpv](https://mpv.io/) engine (JSON IPC) can be selected in Settings → Playback. Neither FFmpeg nor mpv is bundled.
 - **Everything is stored locally** in a single SQLite database under your OS user profile. There is no account system and **no telemetry**.
 
 Under the hood it is a real Rust workspace (11 library crates, an integration-test crate and the Tauri 2 desktop shell) serving a local Axum API on `127.0.0.1` with a per-run bearer token, wrapped by a React + TypeScript interface.
@@ -31,7 +31,7 @@ Under the hood it is a real Rust workspace (11 library crates, an integration-te
 ### Honest scope and current limitations
 
 - **No content is included.** A fresh install shows an onboarding screen until you install a metadata add-on.
-- **mpv is required for playback.** Without it the UI shows an honest "mpv not installed" state and playback endpoints explain why.
+- **FFmpeg/FFprobe are required for embedded playback of HLS/DASH/MKV/torrents/local files** (direct MP4/WebM plays natively without it). Without FFmpeg the player shows an honest error and points to Settings; mpv is optional and only used when you switch Player engine to mpv.
 - **Uploads are disabled everywhere.** Torrent streaming is compiled with librqbit's `disable-upload` feature and the session is created with uploads disabled; LAFLIX never seeds.
 - **`.torrent` file URLs are not supported** — magnets and info hashes only.
 - **External / YouTube (`ytId`) sources are listed as External** and cannot be played inside LAFLIX.
@@ -71,7 +71,9 @@ See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) for the ful
 - **Metadata & catalogs via add-ons** — Stremio-compatible manifest, catalog, meta, stream, subtitles and `addon_catalog` resources. Catalogs, search, discover filters and homepage rows are generated dynamically from whatever the enabled add-ons expose.
 - **Source resolver** — queries every provider concurrently, deduplicates, checks compatibility against the local engines, scores deterministically (availability, compatibility, source-type preference, quality, language, seeders, size, subtitles) and only recommends sources that are actually playable.
 - **Built-in torrent streaming (no upload)** — DHT-enabled librqbit session, metadata-first file selection, single-file streaming over a localhost-only HTTP range bridge protected by a per-torrent random capability token. Download speed cap is honoured; uploads are always zero.
-- **mpv playback** — dedicated IPC endpoint per session (Windows named pipe / Unix socket), real seek, volume, mute, speed, fullscreen, audio/subtitle track switching, aspect ratio override, stats overlay, resume position and clean teardown.
+- **Embedded in-window player (default)** — plays inside the same LAFLIX window with a custom cinematic control surface: seek bar, ±10 s skip (Shift ±30 s), play/pause, volume slider + mute, playback speed (0.5×–2×), audio-track (dub) switching, subtitles (external add-on tracks converted to WebVTT and overlaid), resume, fullscreen, keyboard shortcuts and a live stats panel. Direct MP4/WebM/OGV URLs play natively via HTML5 `<video>`; HLS, DASH, MKV/HEVC, local files and torrents go through FFmpeg into a local event-HLS playlist served by the authenticated API. Seeking/audio switches restart FFmpeg at the target offset in a new epoch; temporary segments are cleaned on stop.
+- **Torrent HUD** — the embedded player shows seeders from the chosen source plus live peers, download speed, progress and `↑ 0 B/s` while streaming a torrent.
+- **mpv playback (optional external engine)** — dedicated IPC endpoint per session (Windows named pipe / Unix socket), real seek, volume, mute, speed, fullscreen, audio/subtitle track switching, aspect ratio override, stats overlay, resume position and clean teardown.
 - **Subtitles** — subtitle add-ons (OpenSubtitles v3-style) are queried with video hints; tracks can be converted to WebVTT. When a preferred subtitle language is configured, the best matching track is fetched, converted and injected into mpv automatically.
 - **Library & collections** — watchlist, favorites, in-progress, completed, recently watched history, search history with suggestions, and user collections with captured card metadata.
 - **Add-on store** — installed list, live registry browser (curated verified URLs plus `addon_catalog` listings from installed add-ons, each verified live), install by URL, enable/disable, permission toggles per resource, configuration fields and health checks with latency.
@@ -136,7 +138,7 @@ flowchart TB
     Core --> CoreCrate
 ```
 
-Three processes on a typical desktop run: the **Tauri shell** (which embeds the API and all Rust crates in-process), the **webview UI**, and an **mpv child process** spawned per playback session. In standalone development mode the shell is replaced by `laflix-server` and the UI is served by Vite.
+In the default embedded mode there is no external player process: the **Tauri shell** hosts the Rust core/API in-process and the webview plays video itself (hls.js + FFmpeg child processes only for transcoded streams). A separate **mpv child process** is spawned per session only when you select the external mpv engine. In standalone development the same core runs as `laflix-server` plus the Vite dev server.
 
 Deep-dives:
 
@@ -154,7 +156,7 @@ Deep-dives:
 | Storage | SQLite via SQLx 0.8 (migrations in `migrations/`) |
 | HTTP client / security | reqwest 0.12 (rustls), ring 0.17, url |
 | Torrents | librqbit 9.1 (`default-features = false`, features `rust-tls`, `disable-upload`) |
-| Playback | mpv JSON IPC (no libmpv binding) |
+| Playback | Embedded HTML5 `<video>` + hls.js + FFmpeg-backed local HLS (default) · mpv JSON IPC (optional external engine) |
 | Desktop shell | Tauri 2 (`apps/desktop/src-tauri`, crate `laflix-desktop`, binary `laflix`) |
 | Frontend | React 18, TypeScript ~5.7, Vite 6, TanStack Query 5, Zustand 5, React Router 6, Tailwind CSS 3, framer-motion, lucide-react, Archivo + Inter variable fonts |
 | Tests | `cargo test` (workspace), Vitest + Testing Library, Playwright-core audit scripts |
@@ -170,7 +172,8 @@ Deep-dives:
   - Windows: Microsoft C++ Build Tools + WebView2 (WebView2 ships with Windows 10/11).
   - macOS: Xcode Command Line Tools.
   - Linux: `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`, `libayatana-appindicator3-dev`, `build-essential`.
-- **mpv 0.37+** — optional for building, required for playback. Install it from [mpv.io](https://mpv.io/installation/). LAFLIX never downloads or installs mpv for you.
+- **FFmpeg + FFprobe** — required for embedded playback of HLS, DASH, MKV/HEVC, torrents and local files. LAFLIX looks on `PATH`, common install folders, or `LAFLIX_FFMPEG_PATH` / `LAFLIX_FFPROBE_PATH`. Direct MP4/WebM URLs play natively without FFmpeg.
+- **mpv 0.37+** — optional; only needed if you select the external mpv engine in Settings → Playback. Install it from [mpv.io](https://mpv.io/installation/). LAFLIX never downloads or installs mpv for you.
 - Platform build tools (a C compiler/linker) for Rust crates.
 
 ---
@@ -222,9 +225,9 @@ npx @tauri-apps/cli@2 dev
 
 1. **Install a metadata add-on.** Open **Add-ons → Browse** and install **Cinemeta** (the curated registry lists `https://v3-cinemeta.strem.io/manifest.json`), or paste a manifest URL. Cinemeta supplies catalogs, metadata and search.
 2. **Browse.** Home, Discover, Movies, Series, Anime and Search populate from enabled add-ons. With no catalogs installed, Home shows onboarding.
-3. **Install mpv** if you have not already (`winget install mpv`, `brew install mpv`, `apt install mpv`, or a build from mpv.io). LAFLIX finds it on `PATH`, in common install directories, or via `LAFLIX_MPV_PATH`. Restart LAFLIX after changing mpv availability.
+3. **Install FFmpeg** (and optionally mpv). Embedded playback of HLS/MKV/torrents uses FFmpeg/FFprobe — most package managers ship them (`winget install Gyan.FFmpeg`, `brew install ffmpeg`, `apt install ffmpeg`). mpv is optional and only needed for the external mpv engine. Restart LAFLIX after changing either.
 4. **Add sources.** Either install a stream-capable add-on, add a **Direct URL** provider, or add a **Local Library** folder under **Settings → Streaming → Providers**.
-5. **Play.** Open a title → **Play** → pick a source in the source picker. The player page drives mpv; progress is saved every 5 seconds and when playback ends or stops.
+5. **Play.** Open a title → **Play** → pick a source in the source picker. The embedded player opens in the same window with full controls, and progress is saved every 5 seconds and when playback ends or stops. (If Player engine is set to mpv, playback opens in the separate mpv window instead.)
 
 ---
 
@@ -256,6 +259,8 @@ Or use `./scripts/build.ps1` / `./scripts/build.sh` (add `-Bundle` / `--bundle` 
 | `LAFLIX_CACHE_DIR` | Core (`AppPaths::resolve`) | OS cache dir + `LAFLIX` (`%LOCALAPPDATA%\LAFLIX`, `~/.cache/LAFLIX`, `~/Library/Caches/LAFLIX`) | Root for `subtitles/` (auto-caption WebVTT cache) and `images/`. |
 | `LAFLIX_PORT` | Standalone `laflix-server` only | `0` (OS picks a free port) | Loopback port to bind (`127.0.0.1`). Invalid values fall back to `0`. The Tauri shell always binds an ephemeral port itself. |
 | `LAFLIX_MPV_PATH` | `laflix-player::discover_mpv` at API startup | unset | Explicit path to the mpv executable. Quotes and surrounding whitespace are trimmed; must be an existing executable file. Restart required. |
+| `LAFLIX_FFMPEG_PATH` | Embedded player at API startup | unset | Explicit path to the ffmpeg executable. Its sibling `ffprobe` (or `LAFLIX_FFPROBE_PATH` / `PATH`) is used for stream probing. Restart required. |
+| `LAFLIX_FFPROBE_PATH` | Embedded player at API startup | unset | Explicit path to the ffprobe executable. |
 | `RUST_LOG` | `tracing_subscriber` in both binaries | standalone: `info,laflix_api=debug`; desktop: `info,laflix_api=info` | `EnvFilter` directives for logs. |
 | `VITE_LAFLIX_API_URL` | Frontend build/dev | unset | Base URL of a LAFLIX API for static hosting (paired with `VITE_LAFLIX_TOKEN`). Requires a backend whose token you control. |
 | `VITE_LAFLIX_TOKEN` | Frontend build/dev | unset | Bearer token for the above. |
@@ -281,11 +286,14 @@ npm --prefix frontend test
 cd frontend
 node scripts/ui-audit.mjs
 
-# End-to-end playback flow (requires API + Vite + mpv + a DirectUrl provider for tt0816692)
-node scripts/e2e-flow.mjs
+# End-to-end mpv playback flow (requires API + Vite + mpv + a DirectUrl provider for tt0816692)
+cd frontend && node scripts/e2e-flow.mjs
+
+# End-to-end embedded in-window player (requires API + Vite + FFmpeg + Chrome; local MKV fixture is generated)
+cd frontend && node scripts/e2e-webplayer.mjs        # add LAFLIX_E2E_TORRENT=1 for the live torrent + HUD check
 ```
 
-Current coverage: **200+ Rust unit/integration tests** across the crates (the workspace lower bound) plus Vitest component/unit tests in `frontend/src/**`. The Playwright audit scripts verified pages render with zero console errors on the development machine; the E2E flow verified DirectUrl → mpv HLS playback → progress/history. They are not part of `cargo test` or Vitest and require a running stack.
+Current coverage: **300+ Rust tests** (310 unit/integration tests across the workspace) plus **40 Vitest tests** in `frontend/src/test/`. The Playwright scripts (`ui-audit.mjs`, `e2e-ui.mjs`, `e2e-flow.mjs`, `e2e-webplayer.mjs`) verified rendering and playback live on the development machine: embedded in-window HLS/MKV/direct-MP4/torrent playback, mpv HLS playback, progress and history persistence, UI interactions, and zero console errors on all audited pages. They are not part of `cargo test` or Vitest and require a running stack.
 
 Details, per-script environment variables and what was verified live versus unit-tested: [`docs/TESTING.md`](docs/TESTING.md).
 
@@ -318,7 +326,8 @@ Report vulnerabilities per [`SECURITY.md`](SECURITY.md). Full threat model: [`do
 | Providers: add-on streams, DirectUrl, LocalLibrary | Implemented & verified (DirectUrl → mpv HLS live; LocalLibrary via API; decrypted provider headers forwarded to mpv) |
 | Resolver scoring/compatibility/recommendation | Implemented (unit tested + exercised through the live API) |
 | Torrent streaming (librqbit, range bridge, no uploads) | Implemented & verified live against a public-domain swarm (metadata, sequential streaming in mpv, 0 B/s upload, stop + cleanup) |
-| mpv engine, IPC, command surface | Implemented & verified live with a real mpv process |
+| Embedded in-window player (HTML5 video + hls.js + FFmpeg HLS) | Implemented & verified live in Chrome: HLS/MKV transcode playback, pause/resume, seek, 1.25× speed, mute, audio-dub switch (French/English), OpenSubtitles track overlay, stats panel, direct MP4 mode, torrent playback with seeders/peers HUD, progress + history persistence, cache cleanup |
+| mpv engine, IPC, command surface (optional external engine) | Implemented & verified live with a real mpv process |
 | Player controller: sessions, progress, history, auto subtitles | Implemented & verified live (pause/seek/resume, SRT → WebVTT auto-subtitle picked from OpenSubtitles v3 and attached to mpv, progress + history persisted) |
 | Local Axum API (all routes) | Implemented & verified (Rust unit tests + black-box integration tests) |
 | React frontend pages, TV mode layout/navigation | Implemented; all pages render with zero console errors in the UI audit; interactive flows pass (Vitest + Playwright scripts) |
@@ -357,7 +366,7 @@ LAFLIX is released under the [MIT License](LICENSE). Copyright (c) 2026 LAFLIX C
 - **Stremio add-on protocol** and the **Cinemeta** manifest used for metadata — the open add-on model that LAFLIX speaks.
 - **OpenSubtitles v3** Stremio add-on and **WatchHub** — subtitle and availability add-ons listed in the curated registry.
 - **rqbit / librqbit** — the Rust BitTorrent client powering torrent streaming.
-- **mpv** — the playback engine, driven over its JSON IPC interface.
+- **FFmpeg** — transcoding/remuxing to local HLS for the embedded player; **hls.js** for HLS playback in the WebView; **mpv** — optional external playback engine over JSON IPC.
 - **Tauri**, **React**, **TanStack Query**, **Vite**, **Tailwind CSS**, **lucide-react**, **framer-motion**, **Zustand** and the Rust ecosystem (Tokio, Axum, SQLx, reqwest, ring, serde).
 - The **ffmpeg/mpv** community for format documentation that shaped the media handling.
 - Every upstream add-on author and open-source contributor who makes projects like this possible.

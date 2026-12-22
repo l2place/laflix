@@ -312,6 +312,10 @@ async fn home(State(state): State<AppState>) -> ApiResult<Json<laflix_core::Home
                             for item in &mut items {
                                 laflix_database::Database::apply_enrichment(&maps, item);
                             }
+                            // Home rows show slideshows, not endless grids: cap the
+                            // payload so the webview keeps hundreds of cards out of
+                            // the DOM and scrolling stays smooth.
+                            items.truncate(24);
                             if items.is_empty() {
                                 RowOutcome::Done(None)
                             } else {
@@ -353,6 +357,7 @@ async fn home(State(state): State<AppState>) -> ApiResult<Json<laflix_core::Home
                             for item in &mut items {
                                 laflix_database::Database::apply_enrichment(&maps, item);
                             }
+                            items.truncate(24);
                             if items.is_empty() {
                                 RowOutcome::Done(None)
                             } else {
