@@ -17,6 +17,7 @@ The frontend plays media inside the app window with an HTML5 `<video>` element; 
 - **Progress & history.** The page saves `PUT /api/progress` every 5 seconds and on stop/end, and appends one `POST /api/history` entry per session when playback stops, ends, or the player is left by any route. Completed state uses the same `playback.completedThreshold`.
 - **Torrents.** Magnet/torrent sources start through `laflix-torrent` exactly like the mpv path (uploads disabled, single-file selection, `torrentMaxDownloadKbps` respected). The HUD shows seeders (from the source candidate), live peers, progress and download speed polled from `GET /api/torrents`; `stop` stops the torrent and removes partial files when `torrentStopAfterPlayback` is on.
 - **FFmpeg discovery.** `LAFLIX_FFMPEG_PATH` / `LAFLIX_FFPROBE_PATH`, `PATH`, `%LOCALAPPDATA%\Programs\ffmpeg\bin`, `%ProgramFiles%\ffmpeg\bin`, `C:\ffmpeg\bin`, and common Unix locations. Both binaries are required; without them only direct MP4/WebM URLs play and the player shows an explicit error pointing to Settings.
+- **Windows console:** FFmpeg and FFprobe children are spawned with `CREATE_NO_WINDOW`; no console windows appear during probing or playback.
 - **Not yet wired:** DirectUrl provider `headers` are sealed and forwarded to mpv, but the embedded path does not inject them into FFmpeg/`<video>` yet; `<video>` direct mode only exposes a single default audio track.
 
 

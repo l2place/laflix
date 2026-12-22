@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository infrastructure: README, docs set (`docs/ARCHITECTURE.md`, `API.md`, `ADDONS.md`, `PROVIDERS.md`, `PLAYBACK.md`, `SECURITY.md`, `DEVELOPMENT.md`, `TESTING.md`, `ANDROID_TV.md`, `IMPLEMENTATION_STATUS.md`, `ROADMAP.md`), setup/dev/build/test scripts, GitHub Actions CI, issue and PR templates, Dependabot configuration.
 - Android TV shell source scaffold under `apps/android/` (Kotlin + WebViewAssetLoader + `LaflixAndroid` JS bridge). Not compiled or tested yet.
 
+## [0.2.1] - 2026-12-23
+
+### Fixed
+
+- **No more FFmpeg console window popping up during playback.** FFmpeg and FFprobe child processes are now spawned with `CREATE_NO_WINDOW` on Windows (for version probing, stream probing and HLS transcoding), so MKV/HLS/DASH/torrent/local playback runs silently in the background; only the embedded player inside the app window is visible.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

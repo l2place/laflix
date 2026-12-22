@@ -1,6 +1,6 @@
 ﻿[package]
 name = "laflix-desktop"
-version = "0.2.0"
+version = "0.2.1"
 description = "LAFLIX desktop shell — Tauri 2 wrapper around the LAFLIX Rust core."
 authors = ["LAFLIX Contributors"]
 edition = "2021"
