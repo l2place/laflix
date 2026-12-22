@@ -19,7 +19,8 @@ Everything you need to build, run and debug LAFLIX locally. For testing specific
 - **Microsoft C++ Build Tools** with the "Desktop development with C++" workload (or Visual Studio with the C++ toolset).
 - **WebView2 Runtime** — preinstalled on Windows 10/11; otherwise install the Evergreen runtime.
 - Rust toolchain via rustup (default host `x86_64-pc-windows-msvc`).
-- mpv: `winget install mpv`, `scoop install mpv`, `choco install mpv`, or unpack a build and set `LAFLIX_MPV_PATH`.
+- FFmpeg/FFprobe (embedded playback): `winget install Gyan.FFmpeg`, `brew install ffmpeg`, or `apt install ffmpeg`; or point `LAFLIX_FFMPEG_PATH` / `LAFLIX_FFPROBE_PATH` at portable binaries.
+- mpv (optional external engine): `winget install mpv`, `scoop install mpv`, `choco install mpv`, or unpack a build and set `LAFLIX_MPV_PATH`.
 
 ### macOS
 
@@ -121,6 +122,8 @@ The API's CORS allowlist includes `http://127.0.0.1:4173` and `http://localhost:
 | `LAFLIX_CACHE_DIR` | Rust core | OS cache dir + `LAFLIX` | Cache root: `subtitles/`, `images/`. |
 | `LAFLIX_PORT` | `laflix-server` | `0` (ephemeral) | Fixed loopback port for the standalone server. Invalid → ephemeral. Ignored by the Tauri shell. |
 | `LAFLIX_MPV_PATH` | Core at startup | unset | Explicit mpv executable; trimmed/quotes removed; must exist and be executable. Restart required. |
+| `LAFLIX_FFMPEG_PATH` | Embedded player at startup | unset | Explicit ffmpeg executable for embedded HLS/transcode playback. Restart required. |
+| `LAFLIX_FFPROBE_PATH` | Embedded player at startup | unset | Explicit ffprobe executable (defaults to the sibling of ffmpeg / PATH). |
 | `RUST_LOG` | Both binaries (`tracing_subscriber`) | `info,laflix_api=debug` (server) / `info,laflix_api=info` (desktop) | e.g. `RUST_LOG=debug,laflix_torrent=trace`. |
 | `VITE_LAFLIX_API_URL` | Frontend build/dev | unset | Base URL of an API for static hosting. Requires `VITE_LAFLIX_TOKEN`. |
 | `VITE_LAFLIX_TOKEN` | Frontend build/dev | unset | Bearer token for the above. |

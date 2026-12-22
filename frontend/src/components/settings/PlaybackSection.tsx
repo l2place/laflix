@@ -18,8 +18,9 @@ const QUALITY_OPTIONS: LabeledOption[] = [
 ];
 
 const ENGINE_OPTIONS: LabeledOption[] = [
-  { value: 'auto', label: 'Auto (mpv when available)' },
-  { value: 'mpv', label: 'mpv' },
+  { value: 'embedded', label: 'Embedded (in this window)' },
+  { value: 'auto', label: 'Auto (embedded, falls back to mpv)' },
+  { value: 'mpv', label: 'mpv (external window)' },
 ];
 
 const RESUME_OPTIONS: LabeledOption[] = [
@@ -71,7 +72,7 @@ function EngineStatusCard() {
   return (
     <SettingsGroup
       title="Engine status"
-      description="Read-only status of the local playback engine reported by the backend."
+      description="Read-only status of the local playback engines reported by the backend."
       contentClassName="pt-4"
     >
       {query.isLoading ? (
@@ -89,8 +90,22 @@ function EngineStatusCard() {
       ) : (
         <div className="space-y-3">
           <EngineStatusRow
+            ok={query.data.engine.ffmpegAvailable}
+            label="FFmpeg (embedded playback)"
+            detail={
+              query.data.engine.ffmpegAvailable
+                ? [query.data.engine.ffmpegVersion, query.data.engine.ffmpegPath].filter(Boolean).join(' — ') || null
+                : null
+            }
+            hint={
+              query.data.engine.ffmpegAvailable
+                ? 'Embedded playback can read HLS, DASH, MKV/HEVC files, torrents and local media and serve them as local HLS inside the app window.'
+                : 'FFmpeg/FFprobe not found. Embedded playback only handles direct MP4/WebM URLs until FFmpeg is installed and on PATH (or set LAFLIX_FFMPEG_PATH and LAFLIX_FFPROBE_PATH).'
+            }
+          />
+          <EngineStatusRow
             ok={query.data.engine.mpvAvailable}
-            label="mpv player"
+            label="mpv player (external engine)"
             detail={
               query.data.engine.mpvAvailable
                 ? [query.data.engine.mpvVersion, query.data.engine.mpvPath].filter(Boolean).join(' · ') || null
@@ -142,7 +157,7 @@ export function PlaybackSection({
           />
           <SelectInput
             label="Player engine"
-            hint="Auto uses mpv whenever it is available on this machine."
+            hint="Embedded plays in this window (FFmpeg handles HLS/MKV/torrents). Auto falls back to mpv when embedded preparation fails. mpv opens its own window."
             value={value.playerEngine}
             options={withCurrent(ENGINE_OPTIONS, value.playerEngine)}
             onChange={(event) => onChange({ ...value, playerEngine: event.target.value })}

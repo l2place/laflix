@@ -34,6 +34,9 @@ import type {
   UpdateCollectionRequest,
   CollectionItemRequest,
   WatchHistoryEntry,
+  WebPlayerCommand,
+  WebPlayerSession,
+  HistoryAddRequest,
 } from '@/types/api';
 
 export class ApiError extends Error {
@@ -381,6 +384,27 @@ export const api = {
     torrents: () => apiRequest<TorrentStatus[]>('/api/torrents'),
   },
 
+  webplayer: {
+    /** Starts an in-window session (FFmpeg HLS when needed, direct URL otherwise). */
+    start: (body: PlayRequest) =>
+      apiRequest<WebPlayerSession>('/api/webplayer/start', { method: 'POST', body, timeoutMs: 120_000 }),
+    state: () => apiRequest<WebPlayerSession | null>('/api/webplayer/state'),
+    command: (command: WebPlayerCommand) =>
+      apiRequest<WebPlayerSession | null>('/api/webplayer/command', {
+        method: 'POST',
+        body: command,
+        timeoutMs: 45_000,
+      }),
+    /** Resolve the base URL + token needed by hls.js for local HLS playlists. */
+    hlsSource: async (streamUrl: string) => {
+      const { baseUrl, token } = await resolveBootstrap();
+      return {
+        url: streamUrl.startsWith('http') ? streamUrl : `${baseUrl}${streamUrl}`,
+        token,
+      };
+    },
+  },
+
   library: {
     list: (params: { tab: string; sort?: string; q?: string }) =>
       apiRequest<LibraryResponse>('/api/library', { query: params }),
@@ -412,6 +436,8 @@ export const api = {
         { method: 'DELETE' },
       ),
     history: (limit = 100) => apiRequest<WatchHistoryEntry[]>('/api/history', { query: { limit } }),
+    addHistory: (body: HistoryAddRequest) =>
+      apiRequest<{ added: boolean; id: number }>('/api/history', { method: 'POST', body }),
     clearHistory: () => apiRequest<{ cleared: number }>('/api/history', { method: 'DELETE' }),
     removeHistory: (id: number) =>
       apiRequest<{ removed: boolean }>(`/api/history/${id}`, { method: 'DELETE' }),

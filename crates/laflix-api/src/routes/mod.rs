@@ -11,6 +11,7 @@ pub mod settings;
 pub mod storage;
 pub mod streams;
 pub mod system;
+pub mod webplayer;
 
 /// All authenticated API routes (mounted under `/api`).
 pub fn api_routes() -> Router<AppState> {
@@ -19,6 +20,7 @@ pub fn api_routes() -> Router<AppState> {
         .merge(catalog::routes())
         .merge(streams::routes())
         .merge(player::routes())
+        .merge(webplayer::routes())
         .merge(library::routes())
         .merge(addons::routes())
         .merge(providers::routes())

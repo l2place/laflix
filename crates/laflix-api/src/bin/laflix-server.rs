@@ -95,6 +95,7 @@ async fn main() {
         eprintln!("LAFLIX: server error: {err}");
     }
     // Best-effort teardown after the HTTP server has stopped.
+    let _ = tokio::time::timeout(Duration::from_secs(5), state.webplayer.shutdown()).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), state.player.shutdown()).await;
     if let Some(torrent) = &state.torrent {
         let _ = tokio::time::timeout(Duration::from_secs(5), torrent.stop_all(true)).await;

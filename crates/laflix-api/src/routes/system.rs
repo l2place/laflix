@@ -21,6 +21,10 @@ pub struct EngineInfo {
     pub torrent_available: bool,
     /// Always false: LAFLIX compiles librqbit with uploads disabled and never seeds.
     pub upload_enabled: bool,
+    /// FFmpeg/FFprobe available for in-window playback of transcoded media.
+    pub ffmpeg_available: bool,
+    pub ffmpeg_path: Option<String>,
+    pub ffmpeg_version: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -55,6 +59,9 @@ async fn bootstrap(State(state): State<AppState>) -> ApiResult<Json<BootstrapRes
             mpv_version: state.player.engine_version(),
             torrent_available: state.torrent_available(),
             upload_enabled: false,
+            ffmpeg_available: state.webplayer.ffmpeg_available(),
+            ffmpeg_path: state.webplayer.ffmpeg_path(),
+            ffmpeg_version: state.webplayer.ffmpeg_version(),
         },
         paths: PathsInfo {
             data_dir: state.paths.data_dir.to_string_lossy().to_string(),

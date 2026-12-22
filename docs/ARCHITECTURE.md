@@ -69,7 +69,7 @@ At runtime there are up to three kinds of processes:
 | `laflix-resolver` | `crates/laflix-resolver` | `Resolver::resolve` (concurrent provider fan-out) and `Resolver::finalize` (dedupe, engine compatibility, deterministic scoring, sorting, recommendation). |
 | `laflix-torrent` | `crates/laflix-torrent` | `TorrentEngine` around one `librqbit::Session` plus a localhost Axum range bridge: magnet/info-hash identity, metadata-first selection, single-file download, download limiter, status snapshots, RFC 7233 range parsing, stop/cleanup. |
 | `laflix-player` | `crates/laflix-player` | mpv binary discovery (`LAFLIX_MPV_PATH` → `PATH` → platform dirs), `--version` probe, `MpvEngine` process + JSON IPC client (Windows named pipe / Unix socket), spawn arguments, observed property state machine, commands, shutdown. |
-| `laflix-api` | `crates/laflix-api` | `AppState` wiring, router, bearer-auth middleware, CORS, body limit, error envelope, all route handlers, `PlayerController` (session lifecycle, auto subtitles, progress/history persistence, mpv header forwarding, torrent/subtitle cleanup), database adapters, `secrets.rs` (AES-256-GCM sealing of DirectUrl provider headers), 5-minute registry cache, `laflix-server` binary. |
+| `laflix-api` | `crates/laflix-api` | `AppState` wiring, router, bearer-auth middleware, CORS, body limit, error envelope, all route handlers, `PlayerController` (session lifecycle, auto subtitles, progress/history persistence, mpv header forwarding, torrent/subtitle cleanup), database adapters, `secrets.rs` (AES-256-GCM sealing of DirectUrl provider headers), `webplayer.rs` (embedded FFmpeg-backed HLS player), 5-minute registry cache, `laflix-server` binary. |
 | `laflix-desktop` | `apps/desktop/src-tauri` | Tauri 2 shell crate (lib `laflix_desktop_lib`, binary `laflix`): binds the listener, starts the core on a dedicated thread, exposes `api_bootstrap`/`app_version`, shuts down player and torrents on exit. |
 
 ### Dependency graph
@@ -290,3 +290,17 @@ The frontend already supports TV mode (see above). `apps/android/` contains a Ko
 - injects a `LaflixAndroid` JavaScript interface whose `getBootstrap()` is expected to start a native Rust core over JNI and return `{"baseUrl","token"}`.
 
 The scaffold is **source only** and has not been compiled or tested. See [`ANDROID_TV.md`](ANDROID_TV.md).
+
+
+## Embedded playback pipeline (default)
+
+The default player runs inside the webview: `WebPlayerPage.tsx` renders an HTML5 `<video>` and `hls.js` attaches to local event-HLS playlists produced by the Rust `WebPlayer` (`crates/laflix-api/src/webplayer.rs`).
+
+1. `POST /api/webplayer/start` resolves the source (HTTP/HLS/DASH URL, local file, or a torrent bridge URL after `librqbit` metadata/selection).
+2. HTTP(S) URLs ending in `.mp4/.webm/.m4v/.mov/.ogv` are played directly by `<video>` with no FFmpeg process.
+3. Every other source is probed by FFprobe (`duration`, video codec, all audio streams) and handed to FFmpeg, which writes `index.m3u8` + MPEG-TS segments into `<cache>/hls/<session>/e<epoch>/` (H.264/AAC copied, other codecs transcoded to H.264/AAC).
+4. `GET /api/webplayer/hls/{sessionId}/e{epoch}/{file}` serves the playlist/segments only to requests carrying the per-run bearer token.
+5. Seeking outside the current window or switching audio tracks starts a fresh FFmpeg epoch at the new position/stream; the frontend reattaches hls.js at `video.currentTime = 0` with `startOffsetSeconds` mapped to the absolute timeline.
+6. Stop or route exit kills FFmpeg, stops the torrent (if any), removes the session's HLS directory, saves progress (`PUT /api/progress`) and appends history (`POST /api/history`).
+
+The mpv-based `PlayerController` remains in `crates/laflix-api/src/player.rs` and is selected when `playback.playerEngine` is `mpv` (or as the `auto` fallback).

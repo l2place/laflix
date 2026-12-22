@@ -62,7 +62,7 @@ pub struct PlaybackSettings {
     pub preferred_audio_language: String,
     /// Preferred subtitle language; `None` / empty = off.
     pub subtitle_language: String,
-    /// `auto` (mpv when present) | `mpv`
+    /// `embedded` (in-app player, default) | `auto` (embedded when available) | `mpv`
     pub player_engine: String,
     /// `ask` | `always` | `never`
     pub resume_behavior: String,
@@ -79,7 +79,7 @@ impl Default for PlaybackSettings {
             preferred_quality: "auto".into(),
             preferred_audio_language: "en".into(),
             subtitle_language: String::new(),
-            player_engine: "auto".into(),
+            player_engine: "embedded".into(),
             resume_behavior: "always".into(),
             auto_play_next: true,
             subtitle_scale: 100,

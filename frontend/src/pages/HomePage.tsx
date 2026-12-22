@@ -244,7 +244,7 @@ export default function HomePage() {
           </div>
         ) : null}
 
-        {home.sections.map((section) => (
+        {home.sections.map((section, index) => (
           <MediaRow
             key={section.id}
             id={section.id}
@@ -252,6 +252,7 @@ export default function HomePage() {
             items={section.items}
             layout={section.layout as SectionLayout}
             seeAllHref={sectionHref(section)}
+            priority={index === 0}
           />
         ))}
         {home.sections.length === 0 ? (

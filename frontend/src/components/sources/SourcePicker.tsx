@@ -11,7 +11,7 @@ import {
   SearchX,
   Server,
 } from 'lucide-react';
-import type { MetaDetail, PlaybackProgress, PlayerState, StreamCandidate, Video } from '@/types/api';
+import type { MetaDetail, PlaybackProgress, StreamCandidate, Video } from '@/types/api';
 import { api, errorMessage } from '@/lib/api';
 import { formatSeconds, mediaYear } from '@/lib/utils';
 import { Modal } from '@/components/ui/Modal';
@@ -20,7 +20,7 @@ import { Toggle } from '@/components/ui/Toggle';
 import { SelectInput } from '@/components/ui/Field';
 import { EmptyState, ErrorState, InlineNotice, Skeleton } from '@/components/ui/States';
 import { useSettings } from '@/hooks/useSettings';
-import { useStartPlayback } from '@/hooks/usePlayer';
+import { useStartPlayback, type PlayStartResult } from '@/hooks/usePlayer';
 import { SourceCard } from './SourceCard';
 import { episodeLabel, mediaTypeLabel } from '@/components/details/episodeUtils';
 import {
@@ -46,7 +46,7 @@ export interface SourcePickerProps {
   progress: PlaybackProgress | null;
   /** True while the progress query has not settled yet. */
   progressPending?: boolean;
-  onPlayed?: (state: PlayerState) => void;
+  onPlayed?: (result: PlayStartResult) => void;
 }
 
 function SourceRowSkeleton() {

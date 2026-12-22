@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { MediaSummary, SectionLayout } from '@/types/api';
@@ -15,13 +15,14 @@ import { cn } from '@/lib/utils';
  *   works without a pointer.
  * - Items render according to the section layout from the backend.
  */
-export function MediaRow({
+export const MediaRow = memo(function MediaRow({
   title,
   items,
   layout = 'poster',
   seeAllHref,
   className,
   id,
+  priority = false,
 }: {
   title: string;
   items: MediaSummary[];
@@ -29,6 +30,8 @@ export function MediaRow({
   seeAllHref?: string | null;
   className?: string;
   id?: string;
+  /** Preload the first visible posters eagerly (first row only). */
+  priority?: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -37,7 +40,9 @@ export function MediaRow({
     const el = scrollerRef.current;
     if (!el) return;
     const max = el.scrollWidth - el.clientWidth;
-    setEdges({ left: el.scrollLeft > 8, right: max > 8 && el.scrollLeft < max - 8 });
+    const left = el.scrollLeft > 8;
+    const right = max > 8 && el.scrollLeft < max - 8;
+    setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
   }, []);
 
   useEffect(() => {
@@ -69,7 +74,7 @@ export function MediaRow({
       : 'w-[268px] sm:w-[330px] md:w-[var(--wide-row-w)]';
 
   return (
-    <section className={cn('group/row relative', className)} id={id} aria-label={title}>
+    <section className={cn('group/row row-perf relative', className)} id={id} aria-label={title} data-row-id={id}>
       <div className="container-page mb-3 flex items-end justify-between gap-4">
         <h2 className="section-title">{title}</h2>
         {seeAllHref ? (
@@ -102,7 +107,7 @@ export function MediaRow({
               ) : layout === 'wide' ? (
                 <WideCard media={item} />
               ) : (
-                <PosterCard media={item} eager={index < 6} />
+                <PosterCard media={item} eager={priority && index < 6} />
               )}
             </div>
           ))}
@@ -131,4 +136,4 @@ export function MediaRow({
       </div>
     </section>
   );
-}
+});

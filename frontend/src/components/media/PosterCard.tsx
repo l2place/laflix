@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Info, Play, Plus, Star, X } from 'lucide-react';
 import type { MediaSummary } from '@/types/api';
@@ -11,7 +12,7 @@ import { useUiStore } from '@/stores/uiStore';
  * Hover/focus reveals quick actions; progress and watched state stay visible.
  * All interactive controls are keyboard reachable and TV-focus aware.
  */
-export function PosterCard({
+export const PosterCard = memo(function PosterCard({
   media,
   className,
   showTitle = true,
@@ -172,4 +173,4 @@ export function PosterCard({
       ) : null}
     </div>
   );
-}
+});

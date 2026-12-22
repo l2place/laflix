@@ -2,16 +2,39 @@ import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '@/lib/api';
+import { SETTINGS_KEY } from '@/hooks/useSettings';
 import { toast } from '@/stores/uiStore';
 import type {
+  BootstrapResponse,
   NextEpisodeRef,
   PlayRequest,
   PlaybackSessionInfo,
   PlayerCommand,
   PlayerState,
+  Settings,
+  WebPlayerSession,
 } from '@/types/api';
 
 export const PLAYER_KEY = ['player'] as const;
+export const WEBPLAYER_KEY = ['webplayer'] as const;
+export const BOOTSTRAP_KEY = ['bootstrap'] as const;
+
+export type PlayStartResult =
+  | { mode: 'embedded'; session: WebPlayerSession }
+  | { mode: 'mpv'; state: PlayerState };
+
+/** Resolve which engine should start playback for the current settings. */
+export function resolvePlaybackEngine(
+  settings: Settings | undefined,
+  bootstrap: BootstrapResponse | undefined,
+): 'embedded' | 'mpv' {
+  const engine = settings?.playback.playerEngine ?? 'embedded';
+  if (engine === 'mpv') return 'mpv';
+  const ffmpeg = bootstrap?.engine.ffmpegAvailable ?? false;
+  const mpv = bootstrap?.engine.mpvAvailable ?? false;
+  if (engine === 'auto') return ffmpeg || !mpv ? 'embedded' : 'mpv';
+  return 'embedded';
+}
 
 /** Polls the local player state once per second while the player page is open. */
 export function usePlayerState() {
@@ -39,13 +62,44 @@ export function usePlayerCommand() {
   });
 }
 
-/** Starts a stream via POST /api/play and seeds the player cache with the returned state. */
+/**
+ * Starts playback. Embedded in-window playback is the default engine; the mpv
+ * path stays available through Settings → Playback → Player engine. `auto`
+ * prefers embedded and falls back to mpv when embedded preparation fails.
+ */
 export function useStartPlayback() {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (request: PlayRequest) => api.player.play(request),
-    onSuccess: (state) => {
-      queryClient.setQueryData<PlayerState>(PLAYER_KEY, state);
+  return useMutation<PlayStartResult, Error, PlayRequest>({
+    mutationFn: async (request: PlayRequest) => {
+      const settings = queryClient.getQueryData<Settings>(SETTINGS_KEY) ?? (await api.settings.get());
+      queryClient.setQueryData(SETTINGS_KEY, settings);
+      const bootstrap =
+        queryClient.getQueryData<BootstrapResponse>(BOOTSTRAP_KEY) ?? (await api.system.bootstrap());
+      queryClient.setQueryData(BOOTSTRAP_KEY, bootstrap);
+      const engine = resolvePlaybackEngine(settings, bootstrap);
+      if (engine === 'mpv') {
+        const state = await api.player.play(request);
+        return { mode: 'mpv', state } satisfies PlayStartResult;
+      }
+      try {
+        const session = await api.webplayer.start(request);
+        return { mode: 'embedded', session } satisfies PlayStartResult;
+      } catch (err) {
+        if (settings.playback.playerEngine === 'auto' && bootstrap.engine.mpvAvailable) {
+          const state = await api.player.play(request);
+          return { mode: 'mpv', state } satisfies PlayStartResult;
+        }
+        throw err;
+      }
+    },
+    onSuccess: (result) => {
+      if (result.mode === 'mpv') {
+        queryClient.setQueryData<PlayerState>(PLAYER_KEY, result.state);
+        queryClient.setQueryData<WebPlayerSession | null>(WEBPLAYER_KEY, null);
+      } else {
+        queryClient.setQueryData<WebPlayerSession | null>(WEBPLAYER_KEY, result.session);
+        queryClient.setQueryData<PlayerState | undefined>(PLAYER_KEY, undefined);
+      }
     },
   });
 }
