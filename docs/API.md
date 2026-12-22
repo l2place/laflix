@@ -83,7 +83,7 @@ Malformed JSON bodies or query parameters are rejected by Axum's extractors (HTT
 ```json
 {
   "appName": "LAFLIX",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "apiVersion": "1",
   "status": {
     "addonsInstalled": 3,

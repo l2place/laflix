@@ -133,14 +133,25 @@ pub async fn discover_ffmpeg_tools() -> Option<FfmpegTools> {
     })
 }
 
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    // CREATE_NO_WINDOW: FFmpeg/FFprobe are console programs. Without this flag
+    // Windows allocates (and focuses) a black console window for every child.
+    command.as_std_mut().creation_flags(0x0800_0000);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut Command) {}
+
 async fn probe_version(ffmpeg: &Path) -> Option<String> {
-    let output = tokio::time::timeout(
-        Duration::from_secs(4),
-        Command::new(ffmpeg).arg("-version").stdin(Stdio::null()).output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let mut command = Command::new(ffmpeg);
+    command.arg("-version").stdin(Stdio::null());
+    hide_console(&mut command);
+    let output = tokio::time::timeout(Duration::from_secs(4), command.output())
+        .await
+        .ok()?
+        .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.lines().next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty())
 }
@@ -605,13 +616,12 @@ impl WebPlayer {
             .tools
             .as_ref()
             .ok_or_else(|| LaflixError::Unavailable("FFmpeg/FFprobe was not found".into()))?;
-        let output = tokio::time::timeout(
-            Duration::from_secs(30),
-            Command::new(&tools.ffprobe)
-                .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", input])
-                .stdin(Stdio::null())
-                .output(),
-        )
+        let mut command = Command::new(&tools.ffprobe);
+        command
+            .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", input])
+            .stdin(Stdio::null());
+        hide_console(&mut command);
+        let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
         .map_err(|_| LaflixError::Timeout("FFprobe timed out while reading the media streams".into()))?
         .map_err(|e| LaflixError::Io(format!("could not run FFprobe: {e}")))?;
@@ -707,6 +717,7 @@ impl WebPlayer {
             .stdout(Stdio::null())
             .stderr(Stdio::from(log))
             .kill_on_drop(true);
+        hide_console(&mut cmd);
         cmd.spawn().map_err(|e| LaflixError::Io(format!("could not start FFmpeg: {e}")))
     }
 

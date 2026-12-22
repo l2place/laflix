@@ -2464,7 +2464,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-addons"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -2483,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2523,7 +2523,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-database"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "laflix-core",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "laflix-api",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-it"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "http-body-util",
@@ -2582,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-metadata"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -2596,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-player"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "laflix-core",
  "parking_lot 0.12.5",
@@ -2609,7 +2609,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-providers"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2625,7 +2625,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-resolver"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -2636,7 +2636,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-security"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2655,7 +2655,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-subtitles"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -2663,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "laflix-torrent"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "axum",
