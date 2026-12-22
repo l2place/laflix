@@ -690,12 +690,15 @@ export interface WebPlayerSession {
   startedAt: string;
   epoch: number;
   ffmpegUsed: boolean;
+  /** Multiplier baked into the stream timeline by FFmpeg (1 for normal playback). */
+  streamSpeed?: number;
   torrentId: string | null;
 }
 
 export type WebPlayerCommand =
   | { action: 'seek'; positionSeconds: number }
   | { action: 'setAudio'; index: number; positionSeconds?: number }
+  | { action: 'setSpeed'; speed: number; positionSeconds?: number }
   | { action: 'stop' };
 
 export interface HistoryAddRequest {

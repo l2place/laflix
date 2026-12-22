@@ -83,7 +83,7 @@ Malformed JSON bodies or query parameters are rejected by Axum's extractors (HTT
 ```json
 {
   "appName": "LAFLIX",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "apiVersion": "1",
   "status": {
     "addonsInstalled": 3,
@@ -330,7 +330,7 @@ Used by the default in-window player (HTML5 `<video>` + hls.js). Auth is require
 | --- | --- | --- | --- |
 | POST | `/api/webplayer/start` | `PlayRequest` (same shape as `/api/play`) | `WebPlayerSession` (mode `direct` or `hls`, status `preparing`/`ready`) |
 | GET | `/api/webplayer/state` | — | `WebPlayerSession` or `null` |
-| POST | `/api/webplayer/command` | `WebPlayerCommand` | `WebPlayerSession` for `seek`/`setAudio`, `null` for `stop` |
+| POST | `/api/webplayer/command` | `WebPlayerCommand` | `WebPlayerSession` for `seek`/`setAudio`/`setSpeed`, `null` for `stop` |
 | GET | `/api/webplayer/hls/{sessionId}/e{epoch}/{file}` | `index.m3u8` or `seg_NNNNN.ts` | HLS playlist (`application/vnd.apple.mpegurl`, `no-store`) or MPEG-TS segment (`video/mp2t`) |
 | POST | `/api/history` | `HistoryAddRequest` | `{ "added": true, "id": number }` (appends a watch-history row; used by the embedded player) |
 
@@ -339,14 +339,17 @@ Used by the default in-window player (HTML5 `<video>` + hls.js). Auth is require
 ```json
 { "action": "seek", "positionSeconds": 1234.5 }
 { "action": "setAudio", "index": 2, "positionSeconds": 640.0 }
+{ "action": "setSpeed", "speed": 50.0, "positionSeconds": 640.0 }
 { "action": "stop" }
 ```
 
-`WebPlayerSession` fields: `sessionId`, `mode` (`direct` | `hls`), `status` (`preparing` | `ready` | `error`), `streamUrl` (remote URL in direct mode or `/api/webplayer/hls/<sid>/e<epoch>/index.m3u8`), `startOffsetSeconds` (absolute media time of `video.currentTime = 0`), `durationSeconds`, `audioTracks[]` (`index`, `title`, `language`, `codec`, `channels`, `selected`), media fields (`mediaId`, `mediaType`, `title`, `poster`, `background`, `episodeId`, `season`, `episode`, `episodeTitle`), provider fields (`providerId`, `providerName`, `sourceType`, `sourceTitle`, `quality`, `seeders`), `behaviorHints`, `nextEpisode`, `resumedFrom`, `error`, `startedAt`, `epoch`, `ffmpegUsed`, `torrentId`.
+`WebPlayerSession` fields: `sessionId`, `mode` (`direct` | `hls`), `status` (`preparing` | `ready` | `error`), `streamUrl` (remote URL in direct mode or `/api/webplayer/hls/<sid>/e<epoch>/index.m3u8`), `startOffsetSeconds` (absolute media time of `video.currentTime = 0`), `durationSeconds`, `audioTracks[]` (`index`, `title`, `language`, `codec`, `channels`, `selected`), media fields (`mediaId`, `mediaType`, `title`, `poster`, `background`, `episodeId`, `season`, `episode`, `episodeTitle`), provider fields (`providerId`, `providerName`, `sourceType`, `sourceTitle`, `quality`, `seeders`), `behaviorHints`, `nextEpisode`, `resumedFrom`, `error`, `startedAt`, `epoch`, `ffmpegUsed`, `streamSpeed` (timeline multiplier baked into the stream; `1` normally, e.g. `50` for a 50× FFmpeg turbo epoch), `torrentId`.
 
 - Direct mode is chosen for HTTP(S) `.mp4/.webm/.m4v/.mov/.ogv` URLs; no FFmpeg is involved and `audioTracks` contains one default track.
 - HLS mode requires FFmpeg + FFprobe (503 `unavailable` otherwise) and clears any previous session, torrent and HLS cache directory on `start`/`stop`.
 - `seek`/`setAudio` restart FFmpeg in a new `epoch` directory; the client reattaches the new `streamUrl` and maps `startOffsetSeconds` onto the absolute timeline.
+- `setSpeed` accepts `0.5..=50` (400 `invalid_input` otherwise). Speeds `<= 16` are applied natively by the client (`HTMLMediaElement.playbackRate`); if the current epoch is a turbo stream, the backend restarts a normal 1× stream at `positionSeconds` in a new epoch. Speeds `> 16` (25×, 50×) restart FFmpeg at `positionSeconds` with a time-compressed stream (`streamSpeed = speed`, `setpts`/`fps` + `atempo`, 2 s segments, H.264/AAC). Seeking/audio switches keep the current `streamSpeed`. A `direct` session upgrades to `hls` on its first turbo speed (requires FFmpeg; `503 unavailable` otherwise).
+- In a turbo epoch the media element's `currentTime` runs on the compressed timeline; source time is `startOffsetSeconds + currentTime * streamSpeed`.
 - HLS file names are validated (`index.m3u8` or `seg_<digits>.ts`); requests for inactive sessions or missing segments return 404.
 
 
