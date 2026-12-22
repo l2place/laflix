@@ -83,7 +83,7 @@ Malformed JSON bodies or query parameters are rejected by Axum's extractors (HTT
 ```json
 {
   "appName": "LAFLIX",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "apiVersion": "1",
   "status": {
     "addonsInstalled": 3,
@@ -330,7 +330,7 @@ Used by the default in-window player (HTML5 `<video>` + hls.js). Auth is require
 | --- | --- | --- | --- |
 | POST | `/api/webplayer/start` | `PlayRequest` (same shape as `/api/play`) | `WebPlayerSession` (mode `direct` or `hls`, status `preparing`/`ready`) |
 | GET | `/api/webplayer/state` | — | `WebPlayerSession` or `null` |
-| POST | `/api/webplayer/command` | `WebPlayerCommand` | `WebPlayerSession` for `seek`/`setAudio`/`setSpeed`, `null` for `stop` |
+| POST | `/api/webplayer/command` | `WebPlayerCommand` | `WebPlayerSession` for `seek`/`setAudio`/`setSpeed`, `null` for `stop`/`cancelStart` |
 | GET | `/api/webplayer/hls/{sessionId}/e{epoch}/{file}` | `index.m3u8` or `seg_NNNNN.ts` | HLS playlist (`application/vnd.apple.mpegurl`, `no-store`) or MPEG-TS segment (`video/mp2t`) |
 | POST | `/api/history` | `HistoryAddRequest` | `{ "added": true, "id": number }` (appends a watch-history row; used by the embedded player) |
 
@@ -340,6 +340,7 @@ Used by the default in-window player (HTML5 `<video>` + hls.js). Auth is require
 { "action": "seek", "positionSeconds": 1234.5 }
 { "action": "setAudio", "index": 2, "positionSeconds": 640.0 }
 { "action": "setSpeed", "speed": 50.0, "positionSeconds": 640.0 }
+{ "action": "cancelStart" }
 { "action": "stop" }
 ```
 
@@ -350,6 +351,7 @@ Used by the default in-window player (HTML5 `<video>` + hls.js). Auth is require
 - `seek`/`setAudio` restart FFmpeg in a new `epoch` directory; the client reattaches the new `streamUrl` and maps `startOffsetSeconds` onto the absolute timeline.
 - `setSpeed` accepts `0.5..=50` (400 `invalid_input` otherwise). Speeds `<= 16` are applied natively by the client (`HTMLMediaElement.playbackRate`); if the current epoch is a turbo stream, the backend restarts a normal 1× stream at `positionSeconds` in a new epoch. Speeds `> 16` (25×, 50×) restart FFmpeg at `positionSeconds` with a time-compressed stream (`streamSpeed = speed`, `setpts`/`fps` + `atempo`, 2 s segments, H.264/AAC). Seeking/audio switches keep the current `streamSpeed`. A `direct` session upgrades to `hls` on its first turbo speed (requires FFmpeg; `503 unavailable` otherwise).
 - In a turbo epoch the media element's `currentTime` runs on the compressed timeline; source time is `startOffsetSeconds + currentTime * streamSpeed`.
+- `cancelStart` aborts an in-flight `POST /api/webplayer/start` (torrent metadata fetch, FFprobe probe, FFmpeg spawn) and returns `null`; the cancelled start responds `409 conflict` (`"playback start cancelled"`). Safe no-op when nothing is starting. `stop` also cancels a pending start. A newer `start` supersedes an older pending one.
 - HLS file names are validated (`index.m3u8` or `seg_<digits>.ts`); requests for inactive sessions or missing segments return 404.
 
 
@@ -470,16 +472,16 @@ Side effects of `PUT /api/settings`: live-applies `streaming.torrentMaxDownloadK
 | --- | --- | --- | --- |
 | GET | `/api/storage` | — | `StorageReport` |
 | POST | `/api/storage/cache/clear` | — | `{ "clearedEntries": number, "storage": StorageReport }` |
-| GET | `/api/backup` | — | `BackupPayload` (version 1) |
-| POST | `/api/backup` | `BackupPayload` | `{ "watchlist": n, "favorites": n, "progress": n, "collections": n, "settingsApplied": bool }` |
+| GET | `/api/backup` | — | `BackupPayload` (version 2; providers include decrypted header values) |
+| POST | `/api/backup` | `BackupPayload` (versions 1–2) | `{ "watchlist": n, "favorites": n, "progress": n, "collections": n, "watchHistory": n, "searchHistory": n, "addons": n, "providers": n, "settingsApplied": bool }` |
 | POST | `/api/privacy/clear-activity` | — | `{ "cleared": true }` — deletes watch history, playback progress and search history |
 | POST | `/api/privacy/reset` | `{ "confirm": true, "keepAddons"?: true, "keepProviders"?: true }` | `{ "reset": true }` |
 
 `StorageReport`: `dataDir`, `cacheDir`, `downloadDir`, `databaseBytes`, `cacheBytes`, `downloadsBytes`, `subtitleCacheBytes`, `metadataCacheEntries`, `metadataCacheBytes`.
 
-`BackupPayload`: `{ version: 1, exportedAt, watchlist: MediaRefRequest[], favorites: MediaRefRequest[], progress: BackupProgressRow[], collections: { name, description?, items: MediaRefRequest[] }[], settings?: Settings }`.
+`BackupPayload`: `{ version: 2, exportedAt, watchlist: MediaRefRequest[], favorites: MediaRefRequest[], progress: BackupProgressRow[], collections: { name, description?, items: MediaRefRequest[] }[], watchHistory: BackupHistoryRow[], searchHistory: { query, searchedAt }[], addons: InstalledAddon[], providers: ProviderRecord[], settings?: Settings }`. `BackupHistoryRow` = `{ mediaId, type, title, poster?, episodeId?, season?, episode?, episodeTitle?, watchedAt, durationSeconds?, completed }`. Version 1 files omit the four v2 arrays and still import (defaults to empty).
 
-- Import rejects versions outside 1 (400 `validation_failed`), more than 50 000 combined rows, or invalid embedded settings (validated **before** any mutation). It merges: existing rows updated in place, collections matched by name, nothing deleted.
+- Import rejects versions outside 1–2 (400 `validation_failed`), more than 100 000 combined rows, more than 500 add-ons, invalid embedded settings, or invalid providers (name/priority/config/oversized id) — all validated **before** any mutation. It merges: existing rows updated in place, collections matched by name, add-ons upserted (manager reloaded), providers upserted with their header values re-sealed using this device's secret key, watch history de-duplicated on `(media, episode, watchedAt)`, search history keeps the newest timestamp per query, nothing deleted. The GET export decrypts provider header values into the file.
 - `privacy/clear-activity` clears `playback_progress`, `watch_history` and `search_history` (the Settings → Privacy panel also offers clearing search history on its own via `DELETE /api/search/history`).
 - `privacy/reset` requires `confirm: true`. It deletes watchlist, favorites, progress, history, collections, search history, metadata cache and settings; optionally removes all installed add-ons (`keepAddons=false`) and providers (`keepProviders=false`). Add-ons and providers are kept by default. It does not delete downloaded files or the SQLite file.
 - `storage/cache/clear` deletes rows from `cache_metadata` (metadata cache) and returns the cleared count plus a fresh report. It does not delete subtitle cache files or torrent files.

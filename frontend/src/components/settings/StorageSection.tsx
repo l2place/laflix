@@ -45,6 +45,22 @@ function parseBackup(text: string): { ok: true; payload: BackupPayload } | { ok:
     return { ok: false, error: 'Backup "settings" must be an object or null.' };
   }
 
+  // Version 2 fields are optional so older files still import cleanly.
+  const optionalArray = (key: string): unknown[] | { error: string } => {
+    const value = raw[key];
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) return { error: `Backup "${key}" must be a list.` };
+    return value;
+  };
+  const watchHistory = optionalArray('watchHistory');
+  if (!Array.isArray(watchHistory)) return { ok: false, error: watchHistory.error };
+  const searchHistory = optionalArray('searchHistory');
+  if (!Array.isArray(searchHistory)) return { ok: false, error: searchHistory.error };
+  const addons = optionalArray('addons');
+  if (!Array.isArray(addons)) return { ok: false, error: addons.error };
+  const providers = optionalArray('providers');
+  if (!Array.isArray(providers)) return { ok: false, error: providers.error };
+
   return {
     ok: true,
     payload: {
@@ -54,6 +70,10 @@ function parseBackup(text: string): { ok: true; payload: BackupPayload } | { ok:
       favorites: favorites as BackupPayload['favorites'],
       progress: progress as BackupPayload['progress'],
       collections: collections as BackupPayload['collections'],
+      watchHistory: watchHistory as BackupPayload['watchHistory'],
+      searchHistory: searchHistory as BackupPayload['searchHistory'],
+      addons: addons as BackupPayload['addons'],
+      providers: providers as BackupPayload['providers'],
       settings: isRecord(settingsRaw) ? (settingsRaw as unknown as Settings) : null,
     },
   };
@@ -115,7 +135,7 @@ export function StorageSection() {
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast(
-        `Backup exported — ${pluralize(payload.watchlist.length, 'watchlist entry', 'watchlist entries')}, ${pluralize(payload.favorites.length, 'favorite', 'favorites')}, ${pluralize(payload.progress.length, 'progress entry', 'progress entries')}, ${pluralize(payload.collections.length, 'collection')}`,
+        `Data file exported — ${pluralize(payload.watchlist.length, 'watchlist entry', 'watchlist entries')}, ${pluralize(payload.progress.length, 'progress entry', 'progress entries')}, ${pluralize(payload.watchHistory.length, 'history entry', 'history entries')}, ${pluralize(payload.addons.length, 'add-on', 'add-ons')}, ${pluralize(payload.providers.length, 'provider')}`,
         'success',
       );
     },
@@ -126,7 +146,7 @@ export function StorageSection() {
     mutationFn: (payload: BackupPayload) => api.storage.importBackup(payload),
     onSuccess: (summary) => {
       toast(
-        `Backup imported — ${pluralize(summary.watchlist, 'watchlist entry', 'watchlist entries')}, ${pluralize(summary.favorites, 'favorite', 'favorites')}, ${pluralize(summary.progress, 'progress entry', 'progress entries')}, ${pluralize(summary.collections, 'collection')}`,
+        `Data imported — ${pluralize(summary.watchlist, 'watchlist entry', 'watchlist entries')}, ${pluralize(summary.progress, 'progress entry', 'progress entries')}, ${pluralize(summary.watchHistory, 'history entry', 'history entries')}, ${pluralize(summary.addons, 'add-on', 'add-ons')}, ${pluralize(summary.providers, 'provider')}`,
         'success',
       );
       setPendingImport(null);
@@ -163,7 +183,11 @@ export function StorageSection() {
         { label: 'Watchlist', count: pendingImport.watchlist.length },
         { label: 'Favorites', count: pendingImport.favorites.length },
         { label: 'Progress entries', count: pendingImport.progress.length },
+        { label: 'Continue watching', count: pendingImport.progress.filter((p) => !p.completed).length },
+        { label: 'History entries', count: pendingImport.watchHistory.length },
         { label: 'Collections', count: pendingImport.collections.length },
+        { label: 'Add-ons', count: pendingImport.addons.length },
+        { label: 'Providers', count: pendingImport.providers.length },
       ]
     : [];
 
@@ -254,8 +278,8 @@ export function StorageSection() {
       )}
 
       <SettingsGroup
-        title="Backup & restore"
-        description="Export your library, progress, collections and settings as JSON, or restore a previous export."
+        title="Data & sync"
+        description="No account, no cloud. One JSON file carries your whole LAFLIX setup to another device."
         contentClassName="space-y-4 pt-4"
       >
         {importError ? (
@@ -270,14 +294,14 @@ export function StorageSection() {
             loading={exportBackup.isPending}
             onClick={() => exportBackup.mutate()}
           >
-            Export backup
+            Export data file
           </Button>
           <Button
             variant="outline"
             icon={<FileUp className="h-4 w-4" aria-hidden />}
             onClick={() => fileInputRef.current?.click()}
           >
-            Import backup
+            Import data file
           </Button>
           <input
             ref={fileInputRef}
@@ -287,9 +311,22 @@ export function StorageSection() {
             onChange={(event) => void handleFileChange(event)}
           />
         </div>
-        <p className="text-xs leading-relaxed text-copy-muted">
-          Exports include watchlist, favorites, playback progress, collections and settings. Files are written
-          and read on this device only.
+        <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3.5 text-xs leading-relaxed text-copy-secondary">
+          <p className="font-medium text-white">Sync between devices</p>
+          <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-copy-muted">
+            <li>Export on the device where you stopped watching, and save the JSON file anywhere (cloud drive, USB, chat to yourself).</li>
+            <li>On the other device open Settings → Storage → Import data file and pick the same file.</li>
+            <li>Import merges by keeping existing data and updating matching entries — import the newest file whenever you switch.</li>
+          </ol>
+          <p className="mt-2 text-copy-muted">
+            Included: watch progress (resume points), watch history, watchlist, favorites, collections, search
+            history, settings, installed add-ons and providers.
+          </p>
+        </div>
+        <p className="text-xs leading-relaxed text-warning/90">
+          The file is not encrypted. It contains your add-on configuration and provider URLs/headers (including
+          any API keys or tokens you entered), so keep it private. Nothing is uploaded anywhere — LAFLIX has no
+          accounts and never sends this data to a server.
         </p>
       </SettingsGroup>
 
@@ -298,7 +335,7 @@ export function StorageSection() {
         onClose={() => {
           if (!importBackup.isPending) setPendingImport(null);
         }}
-        title="Import this backup?"
+        title="Import this data file?"
         description="Existing data is kept; matching entries are updated."
         size="sm"
         footer={
@@ -317,7 +354,7 @@ export function StorageSection() {
                 if (pendingImport) importBackup.mutate(pendingImport);
               }}
             >
-              Import backup
+              Import data
             </Button>
           </>
         }
@@ -343,7 +380,8 @@ export function StorageSection() {
               {pendingImport.settings ? ' · includes settings' : ''}
             </p>
             <p className="text-xs leading-relaxed text-copy-muted">
-              Existing data is kept; matching entries are updated.
+              Existing data is kept; matching entries, add-ons and providers are updated. Watch history stays
+              de-duplicated if you import the same file twice.
             </p>
           </div>
         ) : null}

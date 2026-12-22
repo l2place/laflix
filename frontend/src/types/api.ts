@@ -699,6 +699,7 @@ export type WebPlayerCommand =
   | { action: 'seek'; positionSeconds: number }
   | { action: 'setAudio'; index: number; positionSeconds?: number }
   | { action: 'setSpeed'; speed: number; positionSeconds?: number }
+  | { action: 'cancelStart' }
   | { action: 'stop' };
 
 export interface HistoryAddRequest {
@@ -712,6 +713,20 @@ export interface HistoryAddRequest {
   episodeTitle?: string | null;
   durationSeconds?: number | null;
   completed?: boolean;
+}
+
+export interface BackupHistoryRow {
+  mediaId: string;
+  type: string;
+  title: string;
+  poster?: string | null;
+  episodeId?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  episodeTitle?: string | null;
+  watchedAt: string;
+  durationSeconds?: number | null;
+  completed: boolean;
 }
 
 export interface BackupPayload {
@@ -734,6 +749,10 @@ export interface BackupPayload {
     completed: boolean;
   }>;
   collections: Array<{ name: string; description?: string | null; items: MediaRefRequest[] }>;
+  watchHistory: BackupHistoryRow[];
+  searchHistory: SearchHistoryEntry[];
+  addons: InstalledAddon[];
+  providers: ProviderRecord[];
   settings: Settings | null;
 }
 
@@ -742,6 +761,10 @@ export interface ImportSummary {
   favorites: number;
   progress: number;
   collections: number;
+  watchHistory: number;
+  searchHistory: number;
+  addons: number;
+  providers: number;
   settingsApplied?: boolean;
 }
 

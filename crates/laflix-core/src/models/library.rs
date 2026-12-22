@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::media::{MediaSummary, ProgressSummary};
+use super::{InstalledAddon, ProviderRecord};
 
 /// Full playback progress row persisted for resume.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -187,7 +188,10 @@ pub struct StorageReport {
     pub metadata_cache_bytes: u64,
 }
 
-/// Export/backup envelope for local user data.
+/// Export/backup envelope for local user data. Version 1 carried library,
+/// progress, collections and settings; version 2 adds watch history, search
+/// history, installed add-ons and configured providers so one device's full
+/// setup can be restored on another without any account or cloud service.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupPayload {
@@ -202,7 +206,49 @@ pub struct BackupPayload {
     #[serde(default)]
     pub collections: Vec<BackupCollection>,
     #[serde(default)]
+    pub watch_history: Vec<BackupHistoryRow>,
+    #[serde(default)]
+    pub search_history: Vec<BackupSearchRow>,
+    /// Installed add-ons (manifests, enable state, permissions, config).
+    #[serde(default)]
+    pub addons: Vec<InstalledAddon>,
+    /// Providers with decrypted header values. Stored sealed again with the
+    /// receiving device's own secret key on import.
+    #[serde(default)]
+    pub providers: Vec<ProviderRecord>,
+    #[serde(default)]
     pub settings: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupHistoryRow {
+    pub media_id: String,
+    #[serde(rename = "type")]
+    pub media_type: String,
+    pub title: String,
+    #[serde(default)]
+    pub poster: Option<String>,
+    #[serde(default)]
+    pub episode_id: Option<String>,
+    #[serde(default)]
+    pub season: Option<u32>,
+    #[serde(default)]
+    pub episode: Option<u32>,
+    #[serde(default)]
+    pub episode_title: Option<String>,
+    pub watched_at: DateTime<Utc>,
+    #[serde(default)]
+    pub duration_seconds: Option<f64>,
+    #[serde(default)]
+    pub completed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSearchRow {
+    pub query: String,
+    pub searched_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

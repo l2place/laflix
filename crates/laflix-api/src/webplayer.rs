@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
 const PLAYLIST_NAME: &str = "index.m3u8";
 const HLS_TIME: &str = "4";
@@ -243,6 +244,9 @@ pub enum WebPlayerCommand {
     /// with a time-compressed stream at `position_seconds` (source media time);
     /// returning to a native speed restarts a normal 1x stream.
     SetSpeed { speed: f64, #[serde(default)] position_seconds: Option<f64> },
+    /// Abort an in-flight `/api/webplayer/start` (torrent metadata fetch,
+    /// FFprobe probe, ...). Returns `null`. No-op when nothing is starting.
+    CancelStart,
     Stop,
 }
 
@@ -422,12 +426,41 @@ fn audio_tracks_from_probe(probe: &ProbeInfo, selected: Option<i64>) -> Vec<WebA
 
 // ------------------------------------------------------------------- player
 
+#[derive(Default)]
+struct StartControl {
+    /// Monotonic start identifier so a finished start never clears the
+    /// in-progress flag of a newer one.
+    generation: u64,
+    token: CancellationToken,
+    in_progress: bool,
+}
+
+/// Clears the in-progress flag when the start handler returns, is cancelled,
+/// or is dropped because the client disconnected.
+struct StartFinish<'a> {
+    player: &'a WebPlayer,
+    generation: u64,
+}
+
+impl Drop for StartFinish<'_> {
+    fn drop(&mut self) {
+        let mut ctl = self.player.start_ctl.lock();
+        if ctl.generation == self.generation {
+            ctl.in_progress = false;
+        }
+    }
+}
+
 pub struct WebPlayer {
     db: Arc<Database>,
     torrent: Option<Arc<TorrentEngine>>,
     paths: AppPaths,
     tools: Option<FfmpegTools>,
     inner: Mutex<WebInner>,
+    /// Serialises `start()` calls. Network work happens without holding
+    /// `inner`, so `state()`/`command()` stay responsive during a slow start.
+    start_gate: Mutex<()>,
+    start_ctl: parking_lot::Mutex<StartControl>,
 }
 
 impl WebPlayer {
@@ -443,7 +476,37 @@ impl WebPlayer {
             paths,
             tools,
             inner: Mutex::new(WebInner::default()),
+            start_gate: Mutex::new(()),
+            start_ctl: parking_lot::Mutex::new(StartControl::default()),
         }
+    }
+
+    /// Begin a start attempt, cancelling any previous in-flight start it
+    /// supersedes. Returns `(generation, token)`.
+    fn begin_start(&self) -> (u64, CancellationToken) {
+        let mut ctl = self.start_ctl.lock();
+        ctl.token.cancel();
+        ctl.generation = ctl.generation.wrapping_add(1);
+        let token = CancellationToken::new();
+        ctl.token = token.clone();
+        ctl.in_progress = true;
+        (ctl.generation, token)
+    }
+
+    /// Cancel an in-flight start (torrent metadata fetch, FFprobe probe, ...).
+    /// Returns true when a start was pending. Safe to call when idle.
+    pub fn cancel_start(&self) -> bool {
+        let mut ctl = self.start_ctl.lock();
+        if !ctl.in_progress {
+            return false;
+        }
+        ctl.token.cancel();
+        ctl.in_progress = false;
+        true
+    }
+
+    pub fn start_pending(&self) -> bool {
+        self.start_ctl.lock().in_progress
     }
 
     pub fn ffmpeg_available(&self) -> bool {
@@ -487,6 +550,7 @@ impl WebPlayer {
     }
 
     pub async fn stop(&self) {
+        self.cancel_start();
         let mut inner = self.inner.lock().await;
         self.stop_locked(&mut inner).await;
     }
@@ -560,6 +624,7 @@ impl WebPlayer {
         &self,
         req: &PlayRequest,
         settings: &laflix_core::Settings,
+        cancel: &CancellationToken,
     ) -> Result<ResolvedInput> {
         let source = &req.source;
         let url = source.url.clone().filter(|u| !u.trim().is_empty());
@@ -614,7 +679,7 @@ impl WebPlayer {
                     ));
                 }
                 let status = engine
-                    .start(
+                    .start_cancellable(
                         TorrentStreamRequest { magnet, info_hash, file_index: None },
                         TorrentOptions {
                             max_download_kbps: settings.streaming.torrent_max_download_kbps,
@@ -622,6 +687,7 @@ impl WebPlayer {
                             listen_port: settings.streaming.torrent_listen_port,
                             piece_deadline_ms: settings.streaming.torrent_piece_deadline_ms,
                         },
+                        Some(cancel.clone()),
                     )
                     .await?;
                 let stream_url = status
@@ -648,7 +714,8 @@ impl WebPlayer {
         let mut command = Command::new(&tools.ffprobe);
         command
             .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", input])
-            .stdin(Stdio::null());
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
         hide_console(&mut command);
         let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
@@ -774,12 +841,24 @@ impl WebPlayer {
 
     pub async fn start(&self, req: &PlayRequest) -> Result<WebPlayerSession> {
         let settings = self.db.get_settings().await?;
-        let mut inner = self.inner.lock().await;
-        self.stop_locked(&mut inner).await;
+        // A new start supersedes any still-pending start; the old one unwinds
+        // through its cancellation token instead of holding the gate.
+        let (generation, cancel) = self.begin_start();
+        let _finish = StartFinish { player: self, generation };
+        let _gate = self.start_gate.lock().await;
+        let cancelled = || LaflixError::Conflict("playback start cancelled".into());
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        {
+            let mut inner = self.inner.lock().await;
+            self.stop_locked(&mut inner).await;
+        }
 
-        let resolved = match self.resolve_input(req, &settings).await {
-            Ok(r) => r,
-            Err(err) => return Err(err),
+        let resolved = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(cancelled()),
+            res = self.resolve_input(req, &settings, &cancel) => res?,
         };
 
         let start_position = {
@@ -838,7 +917,7 @@ impl WebPlayer {
                 stream_speed: 1.0,
                 torrent_id: None,
             };
-            inner.live = Some(LiveSession {
+            let live = LiveSession {
                 info,
                 input: url,
                 probe: ProbeInfo::default(),
@@ -849,7 +928,12 @@ impl WebPlayer {
                 epoch_dir: None,
                 log_path: None,
                 owns_torrent: false,
-            });
+            };
+            let mut inner = self.inner.lock().await;
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            inner.live = Some(live);
             let live = inner.live.as_mut().expect("just stored");
             Self::refresh_live(live);
             return Ok(live.info.clone());
@@ -869,12 +953,19 @@ impl WebPlayer {
             ));
         }
 
-        let probe = match self.run_ffprobe(&input).await {
-            Ok(p) => p,
-            Err(err) => {
+        let probe = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
                 cleanup_torrent(torrent_id).await;
-                return Err(err);
+                return Err(cancelled());
             }
+            res = self.run_ffprobe(&input) => match res {
+                Ok(p) => p,
+                Err(err) => {
+                    cleanup_torrent(torrent_id).await;
+                    return Err(err);
+                }
+            },
         };
         let duration = probe.duration.unwrap_or(0.0);
         let selected_audio = pick_default_audio(&probe, &settings.playback.preferred_audio_language);
@@ -884,6 +975,11 @@ impl WebPlayer {
             .and_then(|idx| probe.audio.iter().find(|a| a.index == idx))
             .and_then(|a| a.codec.as_deref())
             == Some("aac");
+
+        if cancel.is_cancelled() {
+            cleanup_torrent(torrent_id).await;
+            return Err(cancelled());
+        }
 
         if let Some(id) = &torrent_id {
             // Borrow checker: cleanup closure keeps &self; stop previous was already done.
@@ -950,7 +1046,7 @@ impl WebPlayer {
             stream_speed: 1.0,
             torrent_id,
         };
-        inner.live = Some(LiveSession {
+        let mut live = LiveSession {
             info,
             input,
             probe,
@@ -961,7 +1057,20 @@ impl WebPlayer {
             epoch_dir: Some(epoch_dir),
             log_path: Some(log_path),
             owns_torrent: true,
-        });
+        };
+        let mut inner = self.inner.lock().await;
+        if cancel.is_cancelled() {
+            // Cancelled between spawning FFmpeg/torrent and publishing the session.
+            Self::kill_child(&mut live.child).await;
+            if let Some(root) = &live.root_dir {
+                let _ = tokio::fs::remove_dir_all(root).await;
+            }
+            let torrent_id = live.info.torrent_id.clone();
+            drop(inner);
+            cleanup_torrent(torrent_id).await;
+            return Err(cancelled());
+        }
+        inner.live = Some(live);
         let live = inner.live.as_mut().expect("just stored");
         Self::refresh_live(live);
         Ok(live.info.clone())
@@ -1062,8 +1171,14 @@ impl WebPlayer {
     }
 
     pub async fn command(&self, command: WebPlayerCommand) -> Result<Option<WebPlayerSession>> {
+        if matches!(command, WebPlayerCommand::CancelStart) {
+            let cancelled = self.cancel_start();
+            tracing::debug!(cancelled, "webplayer start cancellation requested");
+            return Ok(None);
+        }
         let mut inner = self.inner.lock().await;
         if matches!(command, WebPlayerCommand::Stop) {
+            self.cancel_start();
             self.stop_locked(&mut inner).await;
             return Ok(None);
         }
@@ -1150,7 +1265,7 @@ impl WebPlayer {
                 Self::refresh_live(live);
                 Ok(Some(live.info.clone()))
             }
-            WebPlayerCommand::Stop => unreachable!("handled above"),
+            WebPlayerCommand::CancelStart | WebPlayerCommand::Stop => unreachable!("handled above"),
         }
     }
 

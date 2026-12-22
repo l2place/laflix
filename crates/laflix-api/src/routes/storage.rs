@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
 use crate::routes::settings::validate_settings;
+use crate::secrets::{decrypt_provider, encrypt_provider};
 use crate::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -48,7 +49,15 @@ async fn clear_cache(State(state): State<AppState>) -> ApiResult<Json<ClearCache
 }
 
 async fn export_backup(State(state): State<AppState>) -> ApiResult<Json<BackupPayload>> {
-    let payload = state.db.export_backup().await.map_err(ApiError::from)?;
+    let mut payload = state.db.export_backup().await.map_err(ApiError::from)?;
+    // Provider configs are sealed with this device's key in SQLite; the
+    // portable export carries decrypted header values so another device can
+    // re-seal them with its own key on import.
+    let records = state.db.list_providers().await.map_err(ApiError::from)?;
+    payload.providers = records
+        .iter()
+        .map(|record| decrypt_provider(&state.secret_key, record))
+        .collect();
     Ok(Json(payload))
 }
 
@@ -59,6 +68,10 @@ struct ImportResponse {
     favorites: u32,
     progress: u32,
     collections: u32,
+    watch_history: u32,
+    search_history: u32,
+    addons: u32,
+    providers: u32,
     settings_applied: bool,
 }
 
@@ -66,9 +79,9 @@ async fn import_backup(
     State(state): State<AppState>,
     Json(payload): Json<BackupPayload>,
 ) -> ApiResult<Json<ImportResponse>> {
-    if payload.version == 0 || payload.version > 1 {
+    if payload.version == 0 || payload.version > 2 {
         return Err(ApiError(LaflixError::Validation(format!(
-            "unsupported backup version {} (this build reads version 1)",
+            "unsupported backup version {} (this build reads versions 1-2)",
             payload.version
         ))));
     }
@@ -85,7 +98,51 @@ async fn import_backup(
         _ => None,
     };
 
+    // Validate providers up front as well, so a malformed entry cannot leave a
+    // half-imported backup behind.
+    for provider in &payload.providers {
+        let name = provider.name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(ApiError(LaflixError::Validation(
+                "backup contains a provider with an invalid name".into(),
+            )));
+        }
+        if !(-100..=100).contains(&provider.priority) {
+            return Err(ApiError(LaflixError::Validation(
+                "backup contains a provider with an out-of-range priority".into(),
+            )));
+        }
+        if !provider.config.is_object() {
+            return Err(ApiError(LaflixError::Validation(
+                "backup contains a provider whose config is not an object".into(),
+            )));
+        }
+        if provider.id.chars().count() > 128 {
+            return Err(ApiError(LaflixError::Validation(
+                "backup contains a provider with an oversized id".into(),
+            )));
+        }
+    }
+
     let summary = state.db.import_backup(&payload).await.map_err(ApiError::from)?;
+    if summary.addons > 0 {
+        state.addons.reload().await.map_err(ApiError::from)?;
+    }
+    let mut providers_imported = 0u32;
+    for provider in &payload.providers {
+        let mut record = provider.clone();
+        if record.id.trim().is_empty() {
+            record.id = format!("prov_{}", uuid::Uuid::new_v4().simple());
+        }
+        record.id = record.id.trim().to_string();
+        record.name = record.name.trim().to_string();
+        if record.created_at.timestamp() == 0 {
+            record.created_at = chrono::Utc::now();
+        }
+        let stored = encrypt_provider(&state.secret_key, &record).map_err(ApiError::from)?;
+        state.db.upsert_provider(&stored).await.map_err(ApiError::from)?;
+        providers_imported += 1;
+    }
     let mut settings_applied = false;
     if let Some(settings) = parsed_settings {
         state.db.save_settings(&settings).await.map_err(ApiError::from)?;
@@ -101,6 +158,10 @@ async fn import_backup(
         favorites: summary.favorites,
         progress: summary.progress,
         collections: summary.collections,
+        watch_history: summary.watch_history,
+        search_history: summary.search_history,
+        addons: summary.addons,
+        providers: providers_imported,
         settings_applied,
     }))
 }

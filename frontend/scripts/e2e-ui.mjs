@@ -160,6 +160,61 @@ try {
   await page.waitForTimeout(1200);
   await page.screenshot({ path: path.join(outDir, 'ui-07-settings-storage.png') });
 
+  console.log('\n2b) Data & sync: export file, inspect payload, import it back');
+  const addonsBeforeSync = await api('/api/addons');
+  const providersBeforeSync = await api('/api/providers');
+  const historyBeforeSync = await api('/api/history?limit=1000');
+  const syncFile = path.join(outDir, 'laflix-data-sync-e2e.json');
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 15000 }),
+    page.getByRole('button', { name: 'Export data file' }).click(),
+  ]);
+  await download.saveAs(syncFile);
+  const exported = JSON.parse(fs.readFileSync(syncFile, 'utf8'));
+  check(
+    'Export data file downloads a v2 payload with add-ons, providers and history',
+    exported.version === 2 &&
+      Array.isArray(exported.addons) &&
+      Array.isArray(exported.providers) &&
+      Array.isArray(exported.watchHistory) &&
+      Array.isArray(exported.searchHistory) &&
+      Array.isArray(exported.progress) &&
+      exported.addons.length === addonsBeforeSync.length &&
+      exported.providers.length === providersBeforeSync.length &&
+      exported.watchHistory.length === historyBeforeSync.length,
+    `v${exported.version} · ${exported.addons.length} add-ons · ${exported.providers.length} providers · ${exported.progress.length} progress · ${exported.watchHistory.length} history`,
+  );
+  await page.locator('input[type="file"]').setInputFiles(syncFile);
+  const importDialog = page.getByRole('dialog');
+  await importDialog.waitFor({ timeout: 8000 });
+  const importDialogText = await importDialog.innerText();
+  check(
+    'Import preview lists add-ons, providers and history counts',
+    /add-ons/i.test(importDialogText) &&
+      /providers/i.test(importDialogText) &&
+      /history entries/i.test(importDialogText),
+    importDialogText.replace(/\s+/g, ' ').slice(0, 220),
+  );
+  await page.screenshot({ path: path.join(outDir, 'ui-07b-data-sync-import-preview.png') });
+  await importDialog.getByRole('button', { name: /^Import data$/ }).click();
+  await importDialog.waitFor({ state: 'detached', timeout: 20000 });
+  await page.waitForTimeout(1200);
+  const addonsAfterSync = await api('/api/addons');
+  const providersAfterSync = await api('/api/providers');
+  const historyAfterSync = await api('/api/history?limit=1000');
+  const providerSecretsOk = providersAfterSync.every((p) => {
+    const heads = Array.isArray(p.config?.headers) ? p.config.headers : [];
+    return heads.every((h) => typeof h.value === 'string');
+  });
+  check(
+    'Import merges the same file idempotently (no duplicate add-ons/history/providers)',
+    addonsAfterSync.length === addonsBeforeSync.length &&
+      providersAfterSync.length === providersBeforeSync.length &&
+      historyAfterSync.length === historyBeforeSync.length &&
+      providerSecretsOk,
+    `${addonsAfterSync.length} add-ons · ${providersAfterSync.length} providers · ${historyAfterSync.length} history`,
+  );
+
   console.log('\n3) Search interaction');
   await page.goto(`${baseUrl}/search`, { waitUntil: 'domcontentloaded' });
   const searchInput = page.getByRole('combobox', { name: /Search movies/i });

@@ -145,10 +145,10 @@ DNS resolution (`tokio::net::lookup_host`) happens before the request; if any re
 ## 9. Backups and imported data
 
 - Backup import is JSON over the authenticated API, capped at 8 MiB by the body limit.
-- Version must be 1; total rows across watchlist, favorites, progress and collections must be ≤ 50,000.
+- Version must be 1 or 2; combined rows across watchlist, favorites, progress, collections, watch history, search history, add-ons and providers must be ≤ 100,000; add-ons are capped at 500. Settings and providers (name, priority, config object, id length) are validated before any mutation; add-on records are typed `InstalledAddon` with a required manifest.
 - Embedded settings are parsed and validated **before** any database mutation; an invalid settings object rejects the whole import. The same `validate_settings` function used by `PUT /api/settings` runs here (including capping/forcing values).
 - Import only merges: nothing is deleted. Media ids/types are validated on progress import; collections match by name. Stored URLs (`poster`) are rendered by the frontend as images under the Tauri CSP (`img-src` allows https/http/data/blob).
-- Exports contain user library data and settings, **not** the API token. They may contain provider configs and header values if present in settings/backups — treat backup files as sensitive.
+- Exports contain user library data, history, settings, installed add-on configs and providers **including decrypted header values** (e.g. `Authorization` tokens) so another device can re-seal them with its own `secret.key`. They never contain the API token or `secret.key`. Backup/data files are unencrypted — treat them as secrets; the UI warns to keep them private.
 
 ## 10. Desktop shell specifics
 

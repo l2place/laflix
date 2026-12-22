@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository infrastructure: README, docs set (`docs/ARCHITECTURE.md`, `API.md`, `ADDONS.md`, `PROVIDERS.md`, `PLAYBACK.md`, `SECURITY.md`, `DEVELOPMENT.md`, `TESTING.md`, `ANDROID_TV.md`, `IMPLEMENTATION_STATUS.md`, `ROADMAP.md`), setup/dev/build/test scripts, GitHub Actions CI, issue and PR templates, Dependabot configuration.
 - Android TV shell source scaffold under `apps/android/` (Kotlin + WebViewAssetLoader + `LaflixAndroid` JS bridge). Not compiled or tested yet.
 
+## [0.4.0] - 2026-12-23
+
+### Added
+
+- **Cancel a slow start from the source picker.** While a source is starting (torrent metadata fetch, FFprobe probe, FFmpeg spawn), the picker shows a **Cancel** button and the close button/Esc work too instead of being blocked.
+  - New command `POST /api/webplayer/command` → `{ "action": "cancelStart" }` aborts the in-flight start immediately: torrent metadata resolution is cancelled and cleaned up (`TorrentEngine::start_cancellable`), FFprobe is killed (`kill_on_drop`), pending sessions are never published, and the cancelled `/api/webplayer/start` returns `409 conflict` (`"playback start cancelled"`).
+  - A new start supersedes an older pending one; `stop` also cancels any pending start. Backend start work (network probe, torrent lookup) no longer holds the webplayer state lock, so `state`/`command` stay responsive while a source is preparing.
+  - Frontend invalidates the pending request so a late response can neither navigate nor show an error; if the backend already committed the session it is stopped silently. Cancelling returns you to the same source list to pick another source.
+- **Full data file export/import for account-free sync across devices (backup format v2).** Settings → Storage → **Data & sync** has **Export data file** / **Import data file**, with a short sync guide and a privacy note.
+  - The JSON now carries the whole setup: watch progress (resume points/Continue Watching), watch history, search history, watchlist, favorites, collections, settings, installed add-ons (manifest snapshot, enabled state, permissions, config) and configured providers.
+  - Importing on another device restores add-ons straight from the snapshot (no refetch needed, in-memory manager reloaded) and re-seals provider header credentials (e.g. `Authorization`) with that device's own `secret.key`; the exported file contains those headers decrypted so they transfer.
+  - Watch history keeps original timestamps and de-duplicates (same media + episode + watched_at), search history keeps the newest timestamp per query, add-on/provider imports are upserts, and importing the same file twice is idempotent. Version 1 backups still import.
+  - Limits: versions 1–2, 100,000 combined rows, at most 500 add-ons; providers are validated (name, priority, config object) before any mutation.
+  - The file is unencrypted and may contain API keys/provider headers — the UI warns to keep it private. Nothing is uploaded; LAFLIX still has no accounts and no cloud.
+
+### Changed
+
+- Backup import response adds `watchHistory`, `searchHistory`, `addons` and `providers`; ImportSummary gains `watchHistory`, `searchHistory`, `addons`.
+- The backup payload model is now version 2 with defaulted new fields for v1 compatibility.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
