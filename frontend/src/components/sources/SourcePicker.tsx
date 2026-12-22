@@ -162,7 +162,12 @@ export function SourcePicker({
   const startPlayback = useCallback(
     (source: StreamCandidate) => {
       const requestId = (requestSeqRef.current += 1);
-      mutatePlay(buildPlayRequest(media, episode, source, startSeconds), {
+      mutatePlay(
+        {
+          ...buildPlayRequest(media, episode, source, startSeconds),
+          isCancelled: () => requestSeqRef.current !== requestId,
+        },
+        {
         onSuccess: (state) => {
           if (requestId !== requestSeqRef.current) {
             // Cancelled while the backend was already committing the session;
@@ -181,7 +186,8 @@ export function SourcePicker({
           if (requestId !== requestSeqRef.current) return;
           setAutoStarting(false);
         },
-      });
+      },
+      );
     },
     [mutatePlay, media, episode, startSeconds, onPlayed, onClose, navigate],
   );

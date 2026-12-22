@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
 use crate::routes::settings::validate_settings;
-use crate::secrets::{decrypt_provider, encrypt_provider};
+use crate::secrets::{encrypt_provider, export_provider};
+use laflix_providers::validate_provider_record;
 use crate::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -56,7 +57,7 @@ async fn export_backup(State(state): State<AppState>) -> ApiResult<Json<BackupPa
     let records = state.db.list_providers().await.map_err(ApiError::from)?;
     payload.providers = records
         .iter()
-        .map(|record| decrypt_provider(&state.secret_key, record))
+        .map(|record| export_provider(&state.secret_key, record))
         .collect();
     Ok(Json(payload))
 }
@@ -99,29 +100,55 @@ async fn import_backup(
     };
 
     // Validate providers up front as well, so a malformed entry cannot leave a
-    // half-imported backup behind.
+    // half-imported data file behind.
+    let mut providers_to_import: Vec<laflix_core::ProviderRecord> = Vec::with_capacity(payload.providers.len());
     for provider in &payload.providers {
-        let name = provider.name.trim();
+        let mut record = provider.clone();
+        record.id = record.id.trim().to_string();
+        if record.id.is_empty() {
+            return Err(ApiError(LaflixError::Validation(
+                "backup contains a provider without an id".into(),
+            )));
+        }
+        if record.id.chars().count() > 128 {
+            return Err(ApiError(LaflixError::Validation(
+                "backup contains a provider with an oversized id".into(),
+            )));
+        }
+        record.name = record.name.trim().to_string();
+        let name = record.name.as_str();
         if name.is_empty() || name.chars().count() > 80 {
             return Err(ApiError(LaflixError::Validation(
                 "backup contains a provider with an invalid name".into(),
             )));
         }
-        if !(-100..=100).contains(&provider.priority) {
+        if !(-100..=100).contains(&record.priority) {
             return Err(ApiError(LaflixError::Validation(
                 "backup contains a provider with an out-of-range priority".into(),
             )));
         }
-        if !provider.config.is_object() {
+        if !record.config.is_object() {
             return Err(ApiError(LaflixError::Validation(
                 "backup contains a provider whose config is not an object".into(),
             )));
         }
-        if provider.id.chars().count() > 128 {
-            return Err(ApiError(LaflixError::Validation(
-                "backup contains a provider with an oversized id".into(),
-            )));
+        // Headers in a portable file always carry plaintext `value`; never let
+        // a foreign `valueSealed` blob through (it would be undecryptable here).
+        if let Some(headers) = record.config.get("headers").and_then(Value::as_array) {
+            if headers
+                .iter()
+                .any(|h| h.as_object().is_some_and(|obj| obj.contains_key("valueSealed")))
+            {
+                return Err(ApiError(LaflixError::Validation(
+                    "backup provider headers must use plaintext value, not valueSealed".into(),
+                )));
+            }
         }
+        validate_provider_record(&record).map_err(ApiError::from)?;
+        if record.created_at.timestamp() == 0 {
+            record.created_at = chrono::Utc::now();
+        }
+        providers_to_import.push(record);
     }
 
     let summary = state.db.import_backup(&payload).await.map_err(ApiError::from)?;
@@ -129,17 +156,8 @@ async fn import_backup(
         state.addons.reload().await.map_err(ApiError::from)?;
     }
     let mut providers_imported = 0u32;
-    for provider in &payload.providers {
-        let mut record = provider.clone();
-        if record.id.trim().is_empty() {
-            record.id = format!("prov_{}", uuid::Uuid::new_v4().simple());
-        }
-        record.id = record.id.trim().to_string();
-        record.name = record.name.trim().to_string();
-        if record.created_at.timestamp() == 0 {
-            record.created_at = chrono::Utc::now();
-        }
-        let stored = encrypt_provider(&state.secret_key, &record).map_err(ApiError::from)?;
+    for record in &providers_to_import {
+        let stored = encrypt_provider(&state.secret_key, record).map_err(ApiError::from)?;
         state.db.upsert_provider(&stored).await.map_err(ApiError::from)?;
         providers_imported += 1;
     }

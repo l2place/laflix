@@ -293,7 +293,7 @@ cd frontend && node scripts/e2e-flow.mjs
 cd frontend && node scripts/e2e-webplayer.mjs        # add LAFLIX_E2E_TORRENT=1 for the live torrent + HUD check
 ```
 
-Current coverage: **300+ Rust tests** (312 unit/integration tests across the workspace) plus **40 Vitest tests** in `frontend/src/test/`. The Playwright scripts (`ui-audit.mjs`, `e2e-ui.mjs`, `e2e-flow.mjs`, `e2e-webplayer.mjs`) verified rendering and playback live on the development machine: embedded in-window HLS/MKV/direct-MP4/torrent playback, mpv HLS playback, progress and history persistence, UI interactions, and zero console errors on all audited pages. They are not part of `cargo test` or Vitest and require a running stack.
+Current coverage: **300+ Rust tests** (313 unit/integration tests across the workspace) plus **40 Vitest tests** in `frontend/src/test/`. The Playwright scripts (`ui-audit.mjs`, `e2e-ui.mjs`, `e2e-flow.mjs`, `e2e-webplayer.mjs`) verified rendering and playback live on the development machine: embedded in-window HLS/MKV/direct-MP4/torrent playback, mpv HLS playback, progress and history persistence, UI interactions, and zero console errors on all audited pages. They are not part of `cargo test` or Vitest and require a running stack.
 
 Details, per-script environment variables and what was verified live versus unit-tested: [`docs/TESTING.md`](docs/TESTING.md).
 

@@ -768,6 +768,9 @@ async fn library_collections_progress_backup_and_providers_flow() {
     assert_eq!(backup["providers"][0]["config"]["headers"][0]["value"], "Bearer super-secret-token");
     assert_eq!(backup["settings"]["appearance"]["accentColor"], "#00FFAA");
 
+    // Simulate a fresh device for history/search: wipe them before restoring.
+    h.state.db.clear_history().await.unwrap();
+    h.state.db.clear_search_history().await.unwrap();
     let (status, imported) = h.post("/api/backup", backup.clone()).await;
     assert_eq!(status, StatusCode::OK, "{imported}");
     assert_eq!(imported["watchlist"], 1);
@@ -779,7 +782,9 @@ async fn library_collections_progress_backup_and_providers_flow() {
     // Idempotent: importing again does not duplicate collections, history or add-ons.
     let (_, imported2) = h.post("/api/backup", backup.clone()).await;
     assert_eq!(imported2["collections"], 1);
-    assert_eq!(imported2["watchHistory"], 1);
+    // Re-importing the same file inserts no duplicate history/search rows.
+    assert_eq!(imported2["watchHistory"], 0);
+    assert_eq!(imported2["searchHistory"], 0);
     assert_eq!(imported2["addons"], 1);
     let (_, cols) = h.get("/api/collections").await;
     assert_eq!(cols.as_array().unwrap().len(), 1);
@@ -806,6 +811,26 @@ async fn library_collections_progress_backup_and_providers_flow() {
     assert_eq!(status, StatusCode::OK, "{imported_v1}");
     assert_eq!(imported_v1["watchHistory"], 0);
     assert_eq!(imported_v1["addons"], 0);
+
+    // Foreign sealed header blobs are rejected instead of being stored undecryptable.
+    let mut sealed_backup = backup.clone();
+    sealed_backup["providers"][0]["config"]["headers"][0] =
+        json!({ "name": "Authorization", "valueSealed": "AAAA" });
+    let (status, _) = h.post("/api/backup", sealed_backup).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Provider configs are validated like the providers API before any writes.
+    let mut bad_provider = backup.clone();
+    bad_provider["providers"][0]["config"] =
+        json!({ "mode": "ftp", "urlTemplate": "https://x/{id}", "entries": [], "headers": [] });
+    let (status, _) = h.post("/api/backup", bad_provider).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Malformed history rows are rejected before any section is written.
+    let mut bad_history = backup.clone();
+    bad_history["watchHistory"][0]["mediaId"] = json!("");
+    let (status, _) = h.post("/api/backup", bad_history).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let mut bad_backup = backup.clone();
     bad_backup["version"] = json!(99);

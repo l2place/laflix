@@ -552,14 +552,61 @@ try {
 
   console.log('\n9) Cancel a pending start from the source picker');
   await api('/api/webplayer/command', { method: 'POST', body: JSON.stringify({ action: 'stop' }) }).catch(() => {});
-  // The Play button follows Settings -> Playback -> Player engine; make sure
-  // the in-window engine is selected for this UI check and restore afterwards.
+  // Serve the long MP4 locally and expose it through a temporary DirectUrl
+  // provider so the delayed start actually commits a real backend session.
+  const turboMp4Size = fs.statSync(turboMp4Path).size;
+  const cancelServer = http.createServer((req, res) => {
+    const range = req.headers.range;
+    if (range) {
+      const m = /bytes=(\d+)-(\d*)/.exec(range);
+      const startByte = m ? Number(m[1]) : 0;
+      const endByte = m && m[2] ? Math.min(Number(m[2]), turboMp4Size - 1) : turboMp4Size - 1;
+      res.writeHead(206, {
+        'Content-Type': 'video/mp4',
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${startByte}-${endByte}/${turboMp4Size}`,
+        'Content-Length': endByte - startByte + 1,
+      });
+      fs.createReadStream(turboMp4Path, { start: startByte, end: endByte }).pipe(res);
+    } else {
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': turboMp4Size });
+      fs.createReadStream(turboMp4Path).pipe(res);
+    }
+  });
+  await new Promise((resolve) => cancelServer.listen(0, '127.0.0.1', resolve));
+  const cancelServerPort = cancelServer.address().port;
+  const cancelProvider = await api('/api/providers', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'directUrl',
+      name: 'E2E Cancel Direct',
+      enabled: true,
+      priority: 100,
+      config: {
+        mode: 'auto',
+        urlTemplate: null,
+        quality: '4K',
+        language: 'English',
+        headers: [],
+        entries: [
+          {
+            matchId: 'tt0816692',
+            mediaType: 'movie',
+            url: `http://127.0.0.1:${cancelServerPort}/Embedded.Turbo.2024.mp4`,
+            quality: '4K',
+            language: 'English',
+          },
+        ],
+      },
+    }),
+  });
   const cancelOriginalSettings = await api('/api/settings');
   await api('/api/settings', {
     method: 'PUT',
     body: JSON.stringify({
       ...cancelOriginalSettings,
       playback: { ...cancelOriginalSettings.playback, playerEngine: 'embedded' },
+      streaming: { ...cancelOriginalSettings.streaming, autoSelectSource: false },
     }),
   });
   let delayedStartSeen = false;
@@ -568,51 +615,65 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 2500));
     await route.continue().catch(() => undefined);
   });
-  await page.goto(`${baseUrl}/details/movie/tt0816692`, { waitUntil: 'domcontentloaded' });
-  const playButton = page.getByRole('link', { name: /^Play$/ }).or(page.getByRole('button', { name: /^Play$/ })).first();
-  await playButton.waitFor({ timeout: 30000 });
-  await page.waitForTimeout(400);
-  await playButton.click();
-  const picker = page.getByRole('dialog');
-  await picker.waitFor({ timeout: 15000 });
-  const cancelButton = picker.getByRole('button', { name: /^Cancel$/ });
-  await cancelButton.waitFor({ timeout: 20000 });
-  const pendingText = await picker.innerText();
-  check(
-    'pending start shows a Cancel button in the source picker',
-    delayedStartSeen && /Starting/.test(pendingText),
-    pendingText.split('\n').find((l) => /Starting/.test(l))?.trim().slice(0, 70) ?? '',
-  );
-  await page.screenshot({ path: path.join(outDir, 'webplayer-09-cancel-pending.png') });
-  await cancelButton.click();
-  await cancelButton.waitFor({ state: 'detached', timeout: 5000 });
-  const listVisible = await picker
-    .getByRole('list', { name: 'Available sources' })
-    .waitFor({ timeout: 8000 })
-    .then(() => true)
-    .catch(() => false);
-  check('Cancel clears the pending state and returns to the source list', listVisible);
-  // Let the delayed request reach the backend; the frontend must ignore it,
-  // stay on the details page and stop the orphaned session.
-  await page.waitForTimeout(2900);
-  const afterCancelText = await picker.innerText().catch(() => '');
-  check(
-    'cancelled start does not navigate or show an error',
-    page.url().includes('/details/movie/tt0816692') && !/Playback could not start/.test(afterCancelText),
-    page.url(),
-  );
-  let orphanCleared = false;
-  for (let i = 0; i < 25; i += 1) {
-    const st = await api('/api/webplayer/state').catch(() => null);
-    if (!st) {
-      orphanCleared = true;
-      break;
+  try {
+    await page.goto(`${baseUrl}/details/movie/tt0816692`, { waitUntil: 'domcontentloaded' });
+    const playButton = page.getByRole('link', { name: /^Play$/ }).or(page.getByRole('button', { name: /^Play$/ })).first();
+    await playButton.waitFor({ timeout: 30000 });
+    await page.waitForTimeout(400);
+    await playButton.click();
+    const picker = page.getByRole('dialog');
+    await picker.waitFor({ timeout: 15000 });
+    const sourceList = picker.getByRole('list', { name: 'Available sources' });
+    await sourceList.waitFor({ timeout: 30000 });
+    const directCard = picker.getByRole('listitem').filter({ hasText: 'E2E Cancel Direct' }).first();
+    await directCard.waitFor({ timeout: 15000 });
+    await directCard.getByRole('button', { name: /^Play .* from E2E Cancel Direct/ }).click();
+    const cancelButton = picker.getByRole('button', { name: /^Cancel$/ });
+    await cancelButton.waitFor({ timeout: 10000 });
+    const pendingText = await picker.innerText();
+    check(
+      'pending start shows a Cancel button in the source picker',
+      delayedStartSeen && /Starting/.test(pendingText),
+      pendingText.split('\n').find((l) => /Starting/.test(l))?.trim().slice(0, 70) ?? '',
+    );
+    await page.screenshot({ path: path.join(outDir, 'webplayer-09-cancel-pending.png') });
+    await cancelButton.click();
+    await cancelButton.waitFor({ state: 'detached', timeout: 5000 });
+    const listStillVisible = await sourceList.isVisible();
+    check('Cancel clears the pending state and returns to the source list', listStillVisible);
+    // Let the delayed request reach the backend and commit a real direct
+    // session; the cancelled start must stop it instead of leaving it running.
+    await page.waitForTimeout(2900);
+    const afterCancelText = await picker.innerText().catch(() => '');
+    check(
+      'cancelled start does not navigate or show an error',
+      page.url().includes('/details/movie/tt0816692') && !/Playback could not start/.test(afterCancelText),
+      page.url(),
+    );
+    let orphanCleared = false;
+    let sawOrphan = false;
+    for (let i = 0; i < 25; i += 1) {
+      const st = await api('/api/webplayer/state').catch(() => null);
+      if (st) sawOrphan = true;
+      else if (i > 0 || sawOrphan) {
+        orphanCleared = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The session must never stay live; it either never commits or is stopped right after committing.
+    for (let i = 0; i < 15 && !orphanCleared; i += 1) {
+      const st = await api('/api/webplayer/state').catch(() => null);
+      if (!st) orphanCleared = true;
+      else await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    check('orphaned session from a cancelled start is cleaned up', orphanCleared, sawOrphan ? 'session committed then stopped' : 'no session left');
+  } finally {
+    await page.unroute('**/api/webplayer/start');
+    await api(`/api/providers/${cancelProvider.id}`, { method: 'DELETE' }).catch(() => {});
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify(cancelOriginalSettings) }).catch(() => {});
+    await new Promise((resolve) => cancelServer.close(resolve));
   }
-  check('orphaned session from a cancelled start is cleaned up', orphanCleared);
-  await page.unroute('**/api/webplayer/start');
-  await api('/api/settings', { method: 'PUT', body: JSON.stringify(cancelOriginalSettings) }).catch(() => {});
   await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
 
   if (process.env.LAFLIX_E2E_TORRENT === '1') {
