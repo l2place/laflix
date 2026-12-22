@@ -1,0 +1,15 @@
+[package]
+name = "laflix-resolver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Central stream resolver: aggregates providers, normalizes and ranks sources per user preferences."
+
+[dependencies]
+laflix-core = { workspace = true }
+laflix-providers = { workspace = true }
+futures = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+async-trait = { workspace = true }

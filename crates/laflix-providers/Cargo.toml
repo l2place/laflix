@@ -1,0 +1,20 @@
+[package]
+name = "laflix-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standardized stream provider interface and concrete providers (add-on streams, direct URLs, local library)."
+
+[dependencies]
+laflix-core = { workspace = true }
+laflix-addons = { workspace = true }
+tokio = { workspace = true }
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+futures = { workspace = true }
+regex = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+chrono = { workspace = true }

@@ -1,0 +1,75 @@
+﻿[workspace]
+resolver = "2"
+members = [
+    "crates/laflix-core",
+    "crates/laflix-security",
+    "crates/laflix-database",
+    "crates/laflix-addons",
+    "crates/laflix-metadata",
+    "crates/laflix-subtitles",
+    "crates/laflix-providers",
+    "crates/laflix-resolver",
+    "crates/laflix-torrent",
+    "crates/laflix-player",
+    "crates/laflix-api",
+    "apps/desktop/src-tauri",
+    "tests/integration",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+laflix-core = { path = "crates/laflix-core" }
+laflix-security = { path = "crates/laflix-security" }
+laflix-database = { path = "crates/laflix-database" }
+laflix-addons = { path = "crates/laflix-addons" }
+laflix-metadata = { path = "crates/laflix-metadata" }
+laflix-subtitles = { path = "crates/laflix-subtitles" }
+laflix-providers = { path = "crates/laflix-providers" }
+laflix-resolver = { path = "crates/laflix-resolver" }
+laflix-torrent = { path = "crates/laflix-torrent" }
+laflix-player = { path = "crates/laflix-player" }
+laflix-api = { path = "crates/laflix-api" }
+
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+futures = "0.3"
+hex = "0.4"
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls", "disable-upload"] }
+parking_lot = "0.12"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "deflate"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "chrono", "macros"] }
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace", "limit", "timeout"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[profile.dev]
+opt-level = 1
+debug = 1
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = true
+panic = "abort"

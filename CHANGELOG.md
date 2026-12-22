@@ -1,0 +1,57 @@
+# Changelog
+
+All notable changes to LAFLIX are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Repository infrastructure: README, docs set (`docs/ARCHITECTURE.md`, `API.md`, `ADDONS.md`, `PROVIDERS.md`, `PLAYBACK.md`, `SECURITY.md`, `DEVELOPMENT.md`, `TESTING.md`, `ANDROID_TV.md`, `IMPLEMENTATION_STATUS.md`, `ROADMAP.md`), setup/dev/build/test scripts, GitHub Actions CI, issue and PR templates, Dependabot configuration.
+- Android TV shell source scaffold under `apps/android/` (Kotlin + WebViewAssetLoader + `LaflixAndroid` JS bridge). Not compiled or tested yet.
+
+## [0.1.0] - 2026-12-22
+
+First public release of LAFLIX: a local-first, open-source streaming shell. No content is bundled.
+
+### Added
+
+- **Rust workspace** with `laflix-core`, `laflix-security`, `laflix-database`, `laflix-addons`, `laflix-metadata`, `laflix-subtitles`, `laflix-providers`, `laflix-resolver`, `laflix-torrent`, `laflix-player`, `laflix-api` and the Tauri 2 desktop crate `laflix-desktop` (binary `laflix`).
+- **Local API** (`laflix-api`, standalone binary `laflix-server`) bound to `127.0.0.1` with per-run bearer token auth, CORS allowlist, 8 MiB request body limit, and structured `{ "error": { "code", "message", "status" } }` errors. Endpoints cover system/bootstrap, home, catalogs/meta/discover, search and history, streams, subtitles and subtitle conversion, playback and torrents, library/progress/history/collections, add-ons, providers, settings, storage/backup/privacy.
+- **Stremio-compatible add-ons**: manifest, catalog, meta, stream, subtitles and `addon_catalog` resources; URL normalization; manifest validation; per-resource permissions; enable/disable; configuration map; health checks with latency and update detection. Curated registry URLs for Cinemeta, OpenSubtitles v3 and WatchHub, plus community/official listings from installed `addon_catalog` resources, each verified live (cap 60, API cache 5 minutes, `?refresh=1`).
+- **Metadata engine**: catalogs, catalog pages with extras/pagination, meta detail merging across add-ons, multi-add-on search with filters and merged sections, discover with genre/year/rating filters and anime→series+Animation mapping; SQLite-backed cache (6 h TTL).
+- **Stream providers**: add-on streams provider (always on), Direct URL provider (template placeholders, per-title entries, mode/quality/language), Local Library provider (recursive folder scan with bounded depth/file counts and filename matching).
+- **Resolver**: concurrent fan-out, dedupe, engine compatibility checks (mpv / torrent engine), deterministic scoring, recommended-source selection that never recommends unplayable or external targets.
+- **Torrent streaming**: librqbit 9.1 session with DHT, metadata-first file selection (largest video or explicit index), single-file download, optional download rate cap, uploads disabled at compile time and in session options, localhost-only HTTP range bridge with constant-time per-torrent capability token, RFC 7233 range handling, cleanup confined to the download directory.
+- **mpv playback**: mpv discovery via `LAFLIX_MPV_PATH`, `PATH` and platform common directories; version probe; per-session JSON IPC engine (Windows named pipe / Unix socket); 30 observed properties; 15 spawn flags; transport commands for play/pause/seek/volume/mute/speed/fullscreen/tracks/aspect ratio/subtitle add; stats snapshot.
+- **Player controller**: single active session, target preparation per source type, automatic subtitle pickup from subtitle add-ons with WebVTT conversion and caching, progress saved every 5 s and on end/stop, watch-history finalisation once per session, completion threshold, resume position, torrent cleanup on stop, ordered shutdown, decrypted Direct URL provider headers forwarded to mpv via `http-header-fields`.
+- **Subtitles**: SRT, WebVTT, ASS and SSA parsing and WebVTT conversion (8 MiB cap).
+- **SQLite library** (SQLx migrations): seeded local user/profile; watchlist, favorites, playback progress, watch history, collections with captured card metadata, search history, settings, metadata cache, add-ons, providers. JSON backup export/import (version 1) and storage report.
+- **Security crate**: per-run tokens, constant-time comparison, AES-256-GCM sealing primitive, SSRF-aware URL validation with DNS resolution and guarded redirects, capped response fetching, path confinement, filename sanitization.
+- **Secrets at rest**: Direct URL provider HTTP `headers[].value` entries are sealed with AES-256-GCM using `<data>/secret.key` (created on first start, `0600` on Unix) before SQLite persistence (`valueSealed`), decrypted only for the authenticated local API, provider validation, stream resolution and mpv header forwarding.
+- **React frontend** (Vite + TypeScript): Home, Discover, Movies, Series, Anime, Search, Details (movie/series, seasons/episodes, source picker, collection modal), full-screen Player with controls overlay and stats panel, Library, Add-ons store, Settings (General, Playback, Streaming with provider manager, Add-ons, Appearance, Storage, Privacy), TV mode with D-pad spatial navigation and `?tv=1`.
+- **Tauri 2 desktop shell**: pre-bound loopback listener, dedicated async runtime thread, `api_bootstrap` and `app_version` commands, waiting for core readiness, graceful player/torrent teardown on exit.
+- **Developer tooling**: standalone backend with `dev-port`/`dev-token` discovery files, Vite dev bootstrap middleware, UI audit, E2E playback flow and interactive UI Playwright scripts, `laflix-it` black-box API integration tests, icon generator, cross-platform setup/dev/build/test scripts, GitHub Actions CI workflow, issue/PR templates and Dependabot.
+
+### Verified
+
+- Cinemeta catalogs, metadata and search; OpenSubtitles v3 subtitle listing; Direct URL provider → mpv 0.42 HLS playback → pause/seek/volume/speed/resume → progress and history persistence.
+- Live automatic subtitle pickup: preferred language `en` fetched from OpenSubtitles v3, converted to WebVTT and attached to mpv as a selected external track.
+- Live public-domain torrent playback: magnet metadata resolved, single-file 1080p MP4 streamed through the localhost bridge into mpv (32.6% / 413 MB at ~33 MB/s, 10 peers, 0 B/s upload), clean stop, partial-file cleanup and progress/history persistence.
+- Local Library provider matched movie and episode filenames through the API; 54-entry live add-on registry cached by the API.
+- Tauri 2 desktop shell built with `cargo build -p laflix-desktop` and launched on Windows: window rendered the onboarding UI and called the local API through `api_bootstrap`.
+- UI audit (15 page targets, zero console errors) and interactive UI flow (add-on install/remove, settings persistence, search, collections, TV D-pad focus) passed.
+- 304 Rust tests (300+ unit/integration, including `laflix-it` API flow tests) and 37 Vitest tests; `tsc --noEmit` and `vite build` clean.
+
+### Known limitations
+
+- No bundled content; mpv must be installed separately (0.37+ recommended).
+- `.torrent` file URLs are not supported (magnet / info hash only).
+- External and YouTube (`ytId`) sources are listed as External and cannot be played inside LAFLIX.
+- WatchHub results depend on region and may return none.
+- Single local profile; interface copy is English only.
+- Add-on timeout and local-network permission changes apply after a restart.
+- Direct URL provider headers are sealed at rest and forwarded to mpv; other config JSON (add-on `config`, settings, non-header provider fields) is still plaintext.
+- Android TV shell is a source scaffold and has not been compiled or tested.

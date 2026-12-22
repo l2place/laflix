@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/laflix/laflix/tree/main/docs
+    about: Architecture, API reference, add-on and provider guides, playback details, and the implementation status.
+  - name: Security vulnerability
+    url: https://github.com/laflix/laflix/security/policy
+    about: Do not open a public issue for security problems. Follow SECURITY.md instead.
+  - name: Contributing guide
+    url: https://github.com/laflix/laflix/blob/main/CONTRIBUTING.md
+    about: Development setup, coding standards, and how to run tests.

@@ -1,0 +1,120 @@
+name: Bug report
+description: Report a reproducible problem with LAFLIX.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please do **not** include tokens, API keys, personal file paths you want private, or media URLs you should not share.
+
+        Security vulnerabilities must be reported privately — see SECURITY.md.
+  - type: checkboxes
+    id: prerequisites
+    attributes:
+      label: Prerequisites
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: This is not a security vulnerability (those go through SECURITY.md).
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: LAFLIX version
+      description: Version shown in Settings or the release tag/commit.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android TV (scaffold)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: dropdown
+    id: launch-mode
+    attributes:
+      label: How are you running LAFLIX?
+      options:
+        - Tauri desktop shell (npx @tauri-apps/cli@2 dev / installed build)
+        - Standalone API + Vite dev server
+        - Browser against a static build
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Add-ons / registry
+        - Metadata / catalogs / search
+        - Sources / resolver / providers
+        - Torrent streaming
+        - Playback (mpv)
+        - Subtitles
+        - Library / progress / history / collections
+        - Settings / backup / privacy
+        - Frontend UI / TV mode
+        - Desktop shell / API
+        - Android scaffold
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the actual behaviour and the error message or screenshot.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Install add-on ...
+        2. Open ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment details
+      description: Output of `rustc --version`, `node --version`, `mpv --version`, and the `engine` part of `/api/bootstrap` if relevant.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Backend logs (RUST_LOG=debug) or browser/WebView console output. Remove secrets first.
+      render: text
+  - type: checkboxes
+    id: honest-states
+    attributes:
+      label: Playback-specific checks (skip if not a playback issue)
+      options:
+        - label: mpv is installed and detected (GET /api/bootstrap reports engine.mpvAvailable = true)
+        - label: The issue happens with an explicitly configured DirectUrl or LocalLibrary source as well as add-on sources
+        - label: I checked Settings → Privacy and relevant add-on permissions

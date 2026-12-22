@@ -1,0 +1,69 @@
+name: Feature request
+description: Suggest an improvement or new capability for LAFLIX.
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. LAFLIX is a local-first, bring-your-own-sources shell: features that bundle content, add telemetry, enable torrent uploads, or depend on a project-operated central service are out of scope (see CONTRIBUTING.md).
+  - type: checkboxes
+    id: prerequisites
+    attributes:
+      label: Prerequisites
+      options:
+        - label: I searched existing issues and the roadmap (docs/ROADMAP.md) first.
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Add-ons / registry
+        - Metadata / catalogs / search
+        - Sources / resolver / providers
+        - Torrent streaming
+        - Playback (mpv)
+        - Subtitles
+        - Library / progress / history / collections
+        - Settings / backup / privacy
+        - Frontend UI / TV mode
+        - Android TV
+        - Developer tooling / docs
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behaviour you would like, including API/UI shape if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches, workarounds, or how other tools handle this.
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: Are you willing to contribute?
+      options:
+        - "Yes — I can open a PR"
+        - "Yes — with guidance"
+        - "No — just suggesting"
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Mockups, links to protocol specs (e.g. Stremio add-on docs), related issues.

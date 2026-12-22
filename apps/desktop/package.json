@@ -1,0 +1,17 @@
+{
+  "name": "laflix-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LAFLIX desktop shell — Tauri 2 wrapper around the LAFLIX Rust core.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "npm --prefix ../../frontend run dev",
+    "build": "npm --prefix ../../frontend run build",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

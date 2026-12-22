@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for the LAFLIX main window. The window only talks to the local Rust API over loopback with a per-run bearer token.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

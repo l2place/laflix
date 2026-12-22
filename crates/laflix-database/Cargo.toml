@@ -1,0 +1,19 @@
+    [package]
+    name = "laflix-database"
+    version.workspace = true
+    edition.workspace = true
+    license.workspace = true
+    description = "SQLite persistence layer (SQLx) and repositories for LAFLIX."
+
+    [dependencies]
+    laflix-core = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+    [dev-dependencies]
+tokio = { workspace = true }

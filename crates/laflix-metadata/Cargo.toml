@@ -1,0 +1,18 @@
+[package]
+name = "laflix-metadata"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Metadata and catalog engine that merges installed add-on catalogs and caches results."
+
+[dependencies]
+laflix-core = { workspace = true }
+laflix-addons = { workspace = true }
+async-trait = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+futures = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }

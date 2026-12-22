@@ -1,0 +1,21 @@
+[package]
+name = "laflix-it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Black-box HTTP integration tests for the LAFLIX local API."
+
+[dependencies]
+laflix-api = { workspace = true }
+laflix-core = { workspace = true }
+laflix-database = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+sqlx = { workspace = true }

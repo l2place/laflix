@@ -1,0 +1,19 @@
+{
+  "name": "laflix",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LAFLIX ? open-source cinematic streaming shell (Rust core + React UI + Tauri 2 desktop shell).",
+  "license": "MIT",
+  "scripts": {
+    "dev:api": "cargo run -p laflix-api --bin laflix-server",
+    "dev:web": "npm --prefix frontend run dev",
+    "build:web": "npm --prefix frontend run build",
+    "build:desktop": "npm --prefix frontend run build && cargo build --release -p laflix-desktop",
+    "test:rust": "cargo test --workspace --exclude laflix-desktop",
+    "test:web": "npm --prefix frontend test",
+    "typecheck:web": "npm --prefix frontend run typecheck",
+    "e2e:audit": "cd frontend && node scripts/ui-audit.mjs",
+    "e2e:flow": "cd frontend && node scripts/e2e-flow.mjs",
+    "e2e:ui": "cd frontend && node scripts/e2e-ui.mjs"
+  }
+}

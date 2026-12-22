@@ -1,0 +1,15 @@
+[package]
+name = "laflix-player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "mpv IPC playback engine: process discovery, JSON IPC control, event stream and playback session orchestration."
+
+[dependencies]
+laflix-core = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+uuid = { workspace = true }

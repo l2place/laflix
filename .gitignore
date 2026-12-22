@@ -1,0 +1,24 @@
+/target
+node_modules/
+dist/
+.vite/
+*.db
+*.db-shm
+*.db-wal
+.env
+.DS_Store
+apps/desktop/src-tauri/gen/
+crates/laflix-player/tests/tmp/
+
+.laflix-dev/
+
+# Local audit output and logs
+frontend/.ui-audit/
+*.log
+
+# Android build output and local SDK config
+apps/android/.gradle/
+apps/android/local.properties
+apps/android/build/
+apps/android/app/build/
+apps/android/.idea/

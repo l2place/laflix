@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 320x180 Android TV banner: dark backdrop with the red LAFLIX tile mark (no text). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#080808"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Red rounded tile (56x56 centred) -->
+    <path
+        android:fillColor="#E50914"
+        android:pathData="M145,58h30a13,13 0 0 1 13,13v30a13,13 0 0 1 -13,13h-30a13,13 0 0 1 -13,-13v-30a13,13 0 0 1 13,-13z" />
+    <!-- Heavy L -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M147,69h12v22h17v12h-29z" />
+    <!-- Forward play-cut in the top-right corner -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.92"
+        android:pathData="M166.5,69H178v11.5z" />
+    <!-- Top-stem highlight -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.35"
+        android:pathData="M147,69h12v3.2h-12z" />
+</vector>

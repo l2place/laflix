@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark, full-screen, no action bar. Matches the desktop/web ink colour #080808. -->
+    <style name="Theme.LaflixTv" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/laflix_ink</item>
+        <item name="android:colorBackground">@color/laflix_ink</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:statusBarColor">@color/laflix_ink</item>
+        <item name="android:navigationBarColor">@color/laflix_ink</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorPrimary">@color/laflix_brand</item>
+        <item name="android:colorPrimaryDark">@color/laflix_ink</item>
+        <item name="android:colorAccent">@color/laflix_brand</item>
+    </style>
+</resources>
