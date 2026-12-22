@@ -18,7 +18,7 @@
     "@fontsource-variable/inter": "^5.1.1",
     "@tanstack/react-query": "^5.62.7",
     "clsx": "^2.1.1",
-    "framer-motion": "^11.15.0",
+    "framer-motion": "^15.0.3",
     "hls.js": "^1.7.5",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
