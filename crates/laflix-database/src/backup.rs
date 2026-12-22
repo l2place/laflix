@@ -155,6 +155,57 @@ impl Database {
         if payload.addons.len() > 500 {
             return Err(LaflixError::Validation("backup contains too many add-ons".into()));
         }
+        // Validate every section before writing anything so a malformed entry
+        // cannot leave a partially imported library behind.
+        let validate_ref = |item: &MediaRefRequest, section: &str| -> Result<()> {
+            if item.media_id.trim().is_empty() || item.media_type.trim().is_empty() {
+                return Err(LaflixError::Validation(format!(
+                    "backup contains a {section} entry without a media id or type"
+                )));
+            }
+            Ok(())
+        };
+        for item in &payload.watchlist {
+            validate_ref(item, "watchlist")?;
+        }
+        for item in &payload.favorites {
+            validate_ref(item, "favorites")?;
+        }
+        for c in &payload.collections {
+            for item in &c.items {
+                validate_ref(item, "collection")?;
+            }
+        }
+        for p in &payload.progress {
+            if p.media_id.trim().is_empty() || p.media_type.trim().is_empty() {
+                return Err(LaflixError::Validation(
+                    "backup contains a progress row without a media id or type".into(),
+                ));
+            }
+            if !p.position_seconds.is_finite()
+                || p.position_seconds < 0.0
+                || !p.duration_seconds.is_finite()
+                || p.duration_seconds < 0.0
+            {
+                return Err(LaflixError::Validation(
+                    "backup contains progress with an invalid position or duration".into(),
+                ));
+            }
+        }
+        for h in &payload.watch_history {
+            if h.media_id.trim().is_empty() || h.media_type.trim().is_empty() {
+                return Err(LaflixError::Validation(
+                    "backup contains a history row without a media id or type".into(),
+                ));
+            }
+        }
+        for addon in &payload.addons {
+            if addon.id.trim().is_empty() || addon.manifest_url.trim().is_empty() {
+                return Err(LaflixError::Validation(
+                    "backup contains an add-on without an id or manifest URL".into(),
+                ));
+            }
+        }
         let mut summary = ImportSummary::default();
         for item in &payload.watchlist {
             self.add_to_watchlist(item).await?;
@@ -220,10 +271,7 @@ impl Database {
         // present (same media + episode + watched_at) so re-importing the same
         // file is idempotent instead of duplicating entries.
         for h in &payload.watch_history {
-            if h.media_id.trim().is_empty() || h.media_type.trim().is_empty() {
-                return Err(LaflixError::Validation("backup contains a history row without a media id".into()));
-            }
-            sqlx::query(
+            let res = sqlx::query(
                 "INSERT INTO watch_history
                     (profile_id, media_id, media_type, title, poster, episode_id, season, episode,
                      episode_title, watched_at, duration_seconds, completed)
@@ -254,7 +302,9 @@ impl Database {
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
-            summary.watch_history += 1;
+            if res.rows_affected() > 0 {
+                summary.watch_history += 1;
+            }
         }
         sqlx::query(
             "DELETE FROM watch_history WHERE profile_id = ? AND id NOT IN (
@@ -273,11 +323,11 @@ impl Database {
             if query.is_empty() {
                 continue;
             }
-            sqlx::query(
+            let res = sqlx::query(
                 "INSERT INTO search_history (profile_id, query, searched_at) VALUES (?, ?, ?)
                  ON CONFLICT(profile_id, query) DO UPDATE SET
-                    searched_at = CASE WHEN excluded.searched_at > searched_at
-                                       THEN excluded.searched_at ELSE searched_at END",
+                    searched_at = excluded.searched_at
+                 WHERE excluded.searched_at > search_history.searched_at",
             )
             .bind(DEFAULT_PROFILE_ID)
             .bind(&query)
@@ -285,7 +335,9 @@ impl Database {
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
-            summary.search_history += 1;
+            if res.rows_affected() > 0 {
+                summary.search_history += 1;
+            }
         }
         sqlx::query(
             "DELETE FROM search_history WHERE profile_id = ? AND query NOT IN (
@@ -301,9 +353,6 @@ impl Database {
         // Add-ons are restored from the manifest snapshot embedded in the
         // backup, so a new device does not need to refetch them to list them.
         for addon in &payload.addons {
-            if addon.id.trim().is_empty() || addon.manifest_url.trim().is_empty() {
-                return Err(LaflixError::Validation("backup contains an add-on without an id or manifest URL".into()));
-            }
             self.upsert_addon(addon).await?;
             summary.addons += 1;
         }

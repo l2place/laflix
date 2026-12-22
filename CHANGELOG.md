@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository infrastructure: README, docs set (`docs/ARCHITECTURE.md`, `API.md`, `ADDONS.md`, `PROVIDERS.md`, `PLAYBACK.md`, `SECURITY.md`, `DEVELOPMENT.md`, `TESTING.md`, `ANDROID_TV.md`, `IMPLEMENTATION_STATUS.md`, `ROADMAP.md`), setup/dev/build/test scripts, GitHub Actions CI, issue and PR templates, Dependabot configuration.
 - Android TV shell source scaffold under `apps/android/` (Kotlin + WebViewAssetLoader + `LaflixAndroid` JS bridge). Not compiled or tested yet.
 
+## [0.4.1] - 2026-12-23
+
+### Fixed
+
+- **Cancelled starts can no longer leave an orphan session.** The cancellation check now runs inside the start mutation function itself (`useStartPlayback`) before the result reaches any query cache, so it still cleans up when the picker's observer has already been reset. If a cancelled request commits late (or `cancelStart` arrives before the start request reaches the backend), the session is stopped immediately and the UI stays on the source list with no navigation or error.
+- **Backend cancel race:** `cancel_start()` now returns the cancelled start generation; `cancelStart` stops a live session that committed for that generation in the same instant. Start registration happens before the first await.
+- **Torrent cleanup:** after `add_torrent` succeeds, a late cancellation now deletes the torrent by the returned handle id (instead of a registry lookup that could not find it yet). `resolve_input` is no longer dropped from an outer `select!`, so engine cleanup runs. Spawn errors remove the HLS session directory instead of leaving a log/empty dir behind.
+- **Data file import validation:** all sections (library refs, progress numbers, history rows, add-ons, providers) are validated before any write; provider configs go through the same `validate_provider_record` check as the providers API; provider ids are required; foreign `valueSealed` header blobs are rejected (headers in a portable file must be plaintext `value`). Export drops undecryptable headers instead of blanking them, so re-import cannot overwrite a working credential with an empty one.
+- **Import counts:** `watchHistory` and `searchHistory` summary counts only include rows actually inserted/updated (re-importing the same file reports 0, not a phantom count).
+
 ## [0.4.0] - 2026-12-23
 
 ### Added

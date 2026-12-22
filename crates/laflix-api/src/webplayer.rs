@@ -268,6 +268,9 @@ pub struct ProbeInfo {
 
 struct LiveSession {
     info: WebPlayerSession,
+    /// Generation of the start that published this session (lets a racing
+    /// `cancelStart` stop a session that committed after it was requested).
+    start_generation: u64,
     input: String,
     probe: ProbeInfo,
     video_copy: bool,
@@ -494,15 +497,17 @@ impl WebPlayer {
     }
 
     /// Cancel an in-flight start (torrent metadata fetch, FFprobe probe, ...).
-    /// Returns true when a start was pending. Safe to call when idle.
-    pub fn cancel_start(&self) -> bool {
+    /// Returns the cancelled generation when a start was pending, so callers
+    /// can also stop a session that committed in the same instant. Safe to
+    /// call when idle.
+    pub fn cancel_start(&self) -> Option<u64> {
         let mut ctl = self.start_ctl.lock();
         if !ctl.in_progress {
-            return false;
+            return None;
         }
         ctl.token.cancel();
         ctl.in_progress = false;
-        true
+        Some(ctl.generation)
     }
 
     pub fn start_pending(&self) -> bool {
@@ -859,11 +864,18 @@ impl WebPlayer {
             return Err(cancelled());
         }
 
-        let resolved = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(cancelled()),
-            res = self.resolve_input(req, &settings, &cancel) => res?,
-        };
+        // Cancellation is handled inside `resolve_input` (torrent metadata) and
+        // by the token checks below; do not drop the resolve future from an
+        // outer select, or engine cleanup would be skipped.
+        let resolved = self.resolve_input(req, &settings, &cancel).await?;
+        if cancel.is_cancelled() {
+            if let ResolvedInput::Transcode { torrent_id: Some(id), .. } = &resolved {
+                if let Some(engine) = &self.torrent {
+                    let _ = engine.stop(id, true).await;
+                }
+            }
+            return Err(cancelled());
+        }
 
         let start_position = {
             let v = req.start_position_seconds.unwrap_or(0.0);
@@ -923,6 +935,7 @@ impl WebPlayer {
             };
             let live = LiveSession {
                 info,
+                start_generation: generation,
                 input: url,
                 probe: ProbeInfo::default(),
                 video_copy: true,
@@ -1012,6 +1025,7 @@ impl WebPlayer {
                 if let (Some(engine), Some(id)) = (&self.torrent, torrent_id.as_deref()) {
                     let _ = engine.stop(id, true).await;
                 }
+                let _ = tokio::fs::remove_dir_all(&root_dir).await;
                 return Err(err);
             }
         };
@@ -1052,6 +1066,7 @@ impl WebPlayer {
         };
         let mut live = LiveSession {
             info,
+            start_generation: generation,
             input,
             probe,
             video_copy,
@@ -1177,7 +1192,20 @@ impl WebPlayer {
     pub async fn command(&self, command: WebPlayerCommand) -> Result<Option<WebPlayerSession>> {
         if matches!(command, WebPlayerCommand::CancelStart) {
             let cancelled = self.cancel_start();
-            tracing::debug!(cancelled, "webplayer start cancellation requested");
+            if let Some(generation) = cancelled {
+                // The start may have published its session just before the
+                // token cancellation was observed; stop it if it belongs to
+                // the cancelled generation.
+                let mut inner = self.inner.lock().await;
+                let belongs = inner
+                    .live
+                    .as_ref()
+                    .is_some_and(|live| live.start_generation == generation);
+                if belongs {
+                    self.stop_locked(&mut inner).await;
+                }
+            }
+            tracing::debug!(cancelled = cancelled.is_some(), "webplayer start cancellation requested");
             return Ok(None);
         }
         let mut inner = self.inner.lock().await;

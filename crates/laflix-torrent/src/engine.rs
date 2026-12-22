@@ -306,7 +306,6 @@ impl TorrentEngine {
         };
 
         if is_cancelled() {
-            let _ = self.stop(&id, true).await;
             return Err(LaflixError::Conflict("torrent start cancelled".into()));
         }
         // Reuse bytes resolved by the list-only pass: no second metadata fetch.
@@ -321,11 +320,6 @@ impl TorrentEngine {
             .map_err(|e| {
                 LaflixError::Upstream(format!("failed to start torrent {id}: {e:#}"))
             })?;
-        if is_cancelled() {
-            let _ = self.stop(&id, true).await;
-            return Err(LaflixError::Conflict("torrent start cancelled".into()));
-        }
-
         let handle: Arc<ManagedTorrent> = match add_result {
             AddTorrentResponse::Added(_, handle)
             | AddTorrentResponse::AlreadyManaged(_, handle) => handle,
@@ -335,6 +329,16 @@ impl TorrentEngine {
                 ));
             }
         };
+        if is_cancelled() {
+            // The torrent is added to librqbit but not yet in our bridge
+            // registry, so `stop()` would miss it. Delete by handle id.
+            let _ = self
+                .inner
+                .session
+                .delete(TorrentIdOrHash::Id(handle.id()), true)
+                .await;
+            return Err(LaflixError::Conflict("torrent start cancelled".into()));
+        }
 
         let token = Uuid::new_v4().simple().to_string();
         let stream_url = format!(

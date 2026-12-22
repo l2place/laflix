@@ -83,7 +83,7 @@ Malformed JSON bodies or query parameters are rejected by Axum's extractors (HTT
 ```json
 {
   "appName": "LAFLIX",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "apiVersion": "1",
   "status": {
     "addonsInstalled": 3,
@@ -481,7 +481,7 @@ Side effects of `PUT /api/settings`: live-applies `streaming.torrentMaxDownloadK
 
 `BackupPayload`: `{ version: 2, exportedAt, watchlist: MediaRefRequest[], favorites: MediaRefRequest[], progress: BackupProgressRow[], collections: { name, description?, items: MediaRefRequest[] }[], watchHistory: BackupHistoryRow[], searchHistory: { query, searchedAt }[], addons: InstalledAddon[], providers: ProviderRecord[], settings?: Settings }`. `BackupHistoryRow` = `{ mediaId, type, title, poster?, episodeId?, season?, episode?, episodeTitle?, watchedAt, durationSeconds?, completed }`. Version 1 files omit the four v2 arrays and still import (defaults to empty).
 
-- Import rejects versions outside 1–2 (400 `validation_failed`), more than 100 000 combined rows, more than 500 add-ons, invalid embedded settings, or invalid providers (name/priority/config/oversized id) — all validated **before** any mutation. It merges: existing rows updated in place, collections matched by name, add-ons upserted (manager reloaded), providers upserted with their header values re-sealed using this device's secret key, watch history de-duplicated on `(media, episode, watchedAt)`, search history keeps the newest timestamp per query, nothing deleted. The GET export decrypts provider header values into the file.
+- Import rejects versions outside 1–2 (400 `validation_failed`), more than 100 000 combined rows, more than 500 add-ons, invalid embedded settings, invalid sections (empty media ids, negative/non-finite progress, add-ons without id/manifest URL), or invalid providers (missing/oversized id, name, priority, config validated with `validate_provider_record`) — all validated **before** any mutation. Provider headers must be plaintext `value`; foreign `valueSealed` blobs are rejected. It merges: existing rows updated in place, collections matched by name, add-ons upserted (manager reloaded), providers upserted with their header values re-sealed using this device's secret key, watch history de-duplicated on `(media, episode, watchedAt)`, search history keeps the newest timestamp per query, nothing deleted. `watchHistory` and `searchHistory` counts report only rows actually inserted/updated. The GET export decrypts provider header values into the file and omits any header whose sealed value cannot be opened with this device's key.
 - `privacy/clear-activity` clears `playback_progress`, `watch_history` and `search_history` (the Settings → Privacy panel also offers clearing search history on its own via `DELETE /api/search/history`).
 - `privacy/reset` requires `confirm: true`. It deletes watchlist, favorites, progress, history, collections, search history, metadata cache and settings; optionally removes all installed add-ons (`keepAddons=false`) and providers (`keepProviders=false`). Add-ons and providers are kept by default. It does not delete downloaded files or the SQLite file.
 - `storage/cache/clear` deletes rows from `cache_metadata` (metadata cache) and returns the cleared count plus a fresh report. It does not delete subtitle cache files or torrent files.

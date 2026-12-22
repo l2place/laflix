@@ -60,6 +60,43 @@ pub fn open_provider_config(key: &[u8; 32], config: &Value) -> Value {
     out
 }
 
+/// Open a provider config for a portable data-file export. Sealed header
+/// values are decrypted; a header that cannot be decrypted (for example after
+/// the key file was replaced) is dropped instead of being exported blank, so a
+/// re-import can never overwrite a working credential with an empty value.
+pub fn export_provider_config(key: &[u8; 32], config: &Value) -> Value {
+    let mut out = config.clone();
+    let Some(headers) = out.get_mut("headers").and_then(Value::as_array_mut) else {
+        return out;
+    };
+    headers.retain_mut(|entry| {
+        let Some(obj) = entry.as_object_mut() else { return true; };
+        let Some(sealed) = obj.remove("valueSealed") else { return true; };
+        let opened = sealed
+            .as_str()
+            .and_then(|token| open_secret(key, token, HEADER_AAD).ok())
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        match opened {
+            Some(value) => {
+                obj.insert("value".to_string(), Value::String(value));
+                true
+            }
+            None => {
+                tracing::warn!("dropping an undecryptable provider header from the data file export");
+                false
+            }
+        }
+    });
+    out
+}
+
+/// Decrypt a provider record for a portable data-file export.
+pub fn export_provider(key: &[u8; 32], record: &ProviderRecord) -> ProviderRecord {
+    let mut out = record.clone();
+    out.config = export_provider_config(key, &record.config);
+    out
+}
+
 /// Decrypt a provider record loaded from SQLite for API responses, validation
 /// and stream resolution.
 pub fn decrypt_provider(key: &[u8; 32], record: &ProviderRecord) -> ProviderRecord {
@@ -111,6 +148,25 @@ mod tests {
             priority: 0,
             created_at: chrono::Utc::now(),
         }
+    }
+
+    #[test]
+    fn export_drops_undecryptable_headers_and_opens_valid_ones() {
+        let key = [7u8; 32];
+        let config = json!({
+            "headers": [
+                { "name": "Authorization", "value": "Bearer secret" },
+                { "name": "X-Other", "value": "keep" }
+            ]
+        });
+        let sealed = seal_provider_config(&key, &config).unwrap();
+        let exported = export_provider_config(&key, &sealed);
+        assert_eq!(exported["headers"].as_array().unwrap().len(), 2);
+        assert_eq!(exported["headers"][0]["value"], "Bearer secret");
+        assert!(exported["headers"][0].get("valueSealed").is_none());
+        // A different key cannot open the headers: they are dropped, never blank.
+        let wrong = export_provider_config(&[9u8; 32], &sealed);
+        assert!(wrong["headers"].as_array().unwrap().is_empty());
     }
 
     #[test]

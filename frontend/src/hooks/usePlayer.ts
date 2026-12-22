@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, errorMessage } from '@/lib/api';
+import { ApiError, api, errorMessage } from '@/lib/api';
 import { SETTINGS_KEY } from '@/hooks/useSettings';
 import { toast } from '@/stores/uiStore';
 import type {
@@ -62,15 +62,26 @@ export function usePlayerCommand() {
   });
 }
 
+/** Per-call cancellation check passed with a start request. */
+export type StartPlaybackVariables = PlayRequest & { isCancelled?: () => boolean };
+
+const cancelledError = () => new ApiError('Playback start cancelled.', 'conflict', 409);
+
 /**
  * Starts playback. Embedded in-window playback is the default engine; the mpv
  * path stays available through Settings → Playback → Player engine. `auto`
  * prefers embedded and falls back to mpv when embedded preparation fails.
+ *
+ * Cancellation is checked here inside the mutation function (not only in
+ * observer callbacks, which detach when the picker calls `reset()`): if a
+ * cancelled request still finishes, the orphaned session is stopped before the
+ * result can reach any query cache.
  */
 export function useStartPlayback() {
   const queryClient = useQueryClient();
-  return useMutation<PlayStartResult, Error, PlayRequest>({
-    mutationFn: async (request: PlayRequest) => {
+  return useMutation<PlayStartResult, Error, StartPlaybackVariables>({
+    mutationFn: async (variables: StartPlaybackVariables) => {
+      const { isCancelled, ...request } = variables;
       const settings = queryClient.getQueryData<Settings>(SETTINGS_KEY) ?? (await api.settings.get());
       queryClient.setQueryData(SETTINGS_KEY, settings);
       const bootstrap =
@@ -79,18 +90,32 @@ export function useStartPlayback() {
       const engine = resolvePlaybackEngine(settings, bootstrap);
       if (engine === 'mpv') {
         const state = await api.player.play(request);
+        if (isCancelled?.()) {
+          await api.player.command({ action: 'stop' }).catch(() => undefined);
+          throw cancelledError();
+        }
         return { mode: 'mpv', state } satisfies PlayStartResult;
       }
+      let session: WebPlayerSession;
       try {
-        const session = await api.webplayer.start(request);
-        return { mode: 'embedded', session } satisfies PlayStartResult;
+        session = await api.webplayer.start(request);
       } catch (err) {
+        if (isCancelled?.()) throw cancelledError();
         if (settings.playback.playerEngine === 'auto' && bootstrap.engine.mpvAvailable) {
           const state = await api.player.play(request);
+          if (isCancelled?.()) {
+            await api.player.command({ action: 'stop' }).catch(() => undefined);
+            throw cancelledError();
+          }
           return { mode: 'mpv', state } satisfies PlayStartResult;
         }
         throw err;
       }
+      if (isCancelled?.()) {
+        await api.webplayer.command({ action: 'stop' }).catch(() => undefined);
+        throw cancelledError();
+      }
+      return { mode: 'embedded', session } satisfies PlayStartResult;
     },
     onSuccess: (result) => {
       if (result.mode === 'mpv') {
