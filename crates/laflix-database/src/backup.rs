@@ -3,13 +3,13 @@ use std::path::Path;
 use chrono::Utc;
 use laflix_core::config::AppPaths;
 use laflix_core::{
-    BackupCollection, BackupPayload, BackupProgressRow, LaflixError, MediaRefRequest, ProgressUpdateRequest,
-    Result, StorageReport,
+    BackupCollection, BackupHistoryRow, BackupPayload, BackupProgressRow, BackupSearchRow, LaflixError,
+    MediaRefRequest, ProgressUpdateRequest, Result, StorageReport,
 };
 
 use crate::{map_sqlx, Database, DEFAULT_PROFILE_ID};
 
-const BACKUP_VERSION: u32 = 1;
+const BACKUP_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +18,9 @@ pub struct ImportSummary {
     pub favorites: u32,
     pub progress: u32,
     pub collections: u32,
+    pub watch_history: u32,
+    pub search_history: u32,
+    pub addons: u32,
 }
 
 /// Recursively sum file sizes under `dir`, capped at 50k entries so a huge
@@ -54,6 +57,9 @@ impl Database {
         let favorite_rows = self.list_favorites().await?;
         let progress_rows = self.list_progress_all(100_000).await?;
         let collections = self.list_collections().await?;
+        let history_rows = self.list_history(1000).await?;
+        let search_rows = self.list_search_history(50).await?;
+        let addons = self.list_addons().await?;
 
         let to_ref = |s: &laflix_core::MediaSummary| MediaRefRequest {
             media_id: s.id.clone(),
@@ -94,6 +100,33 @@ impl Database {
                     items: c.items.iter().map(to_ref).collect(),
                 })
                 .collect(),
+            watch_history: history_rows
+                .iter()
+                .map(|h| BackupHistoryRow {
+                    media_id: h.media_id.clone(),
+                    media_type: h.media_type.clone(),
+                    title: h.title.clone(),
+                    poster: h.poster.clone(),
+                    episode_id: h.episode_id.clone(),
+                    season: h.season,
+                    episode: h.episode,
+                    episode_title: h.episode_title.clone(),
+                    watched_at: h.watched_at,
+                    duration_seconds: h.duration_seconds,
+                    completed: h.completed,
+                })
+                .collect(),
+            search_history: search_rows
+                .iter()
+                .map(|s| BackupSearchRow {
+                    query: s.query.clone(),
+                    searched_at: s.searched_at,
+                })
+                .collect(),
+            addons,
+            // Providers carry device-sealed header values; the API route
+            // decrypts them into the export and seals them again on import.
+            providers: Vec::new(),
             settings: self.get_setting(crate::settings::SETTING_APP).await?,
         })
     }
@@ -108,8 +141,19 @@ impl Database {
                 payload.version
             )));
         }
-        if payload.watchlist.len() + payload.favorites.len() + payload.progress.len() + payload.collections.len() > 50_000 {
+        let total_rows = payload.watchlist.len()
+            + payload.favorites.len()
+            + payload.progress.len()
+            + payload.collections.len()
+            + payload.watch_history.len()
+            + payload.search_history.len()
+            + payload.addons.len()
+            + payload.providers.len();
+        if total_rows > 100_000 {
             return Err(LaflixError::Validation("backup is too large".into()));
+        }
+        if payload.addons.len() > 500 {
+            return Err(LaflixError::Validation("backup contains too many add-ons".into()));
         }
         let mut summary = ImportSummary::default();
         for item in &payload.watchlist {
@@ -170,6 +214,98 @@ impl Database {
                 )
                 .await?;
             }
+        }
+
+        // Watch history: preserve original timestamps and skip rows already
+        // present (same media + episode + watched_at) so re-importing the same
+        // file is idempotent instead of duplicating entries.
+        for h in &payload.watch_history {
+            if h.media_id.trim().is_empty() || h.media_type.trim().is_empty() {
+                return Err(LaflixError::Validation("backup contains a history row without a media id".into()));
+            }
+            sqlx::query(
+                "INSERT INTO watch_history
+                    (profile_id, media_id, media_type, title, poster, episode_id, season, episode,
+                     episode_title, watched_at, duration_seconds, completed)
+                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                 WHERE NOT EXISTS (
+                    SELECT 1 FROM watch_history
+                    WHERE profile_id = ? AND media_id = ? AND media_type = ? AND watched_at = ?
+                      AND COALESCE(episode_id, '') = COALESCE(?, '')
+                 )",
+            )
+            .bind(DEFAULT_PROFILE_ID)
+            .bind(&h.media_id)
+            .bind(&h.media_type)
+            .bind(&h.title)
+            .bind(&h.poster)
+            .bind(&h.episode_id)
+            .bind(h.season.map(|v| v as i64))
+            .bind(h.episode.map(|v| v as i64))
+            .bind(&h.episode_title)
+            .bind(h.watched_at.to_rfc3339())
+            .bind(h.duration_seconds)
+            .bind(h.completed as i64)
+            .bind(DEFAULT_PROFILE_ID)
+            .bind(&h.media_id)
+            .bind(&h.media_type)
+            .bind(h.watched_at.to_rfc3339())
+            .bind(&h.episode_id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+            summary.watch_history += 1;
+        }
+        sqlx::query(
+            "DELETE FROM watch_history WHERE profile_id = ? AND id NOT IN (
+                SELECT id FROM watch_history WHERE profile_id = ? ORDER BY watched_at DESC, id DESC LIMIT 1000
+             )",
+        )
+        .bind(DEFAULT_PROFILE_ID)
+        .bind(DEFAULT_PROFILE_ID)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+
+        // Search history: keep the most recent timestamp per query.
+        for entry in &payload.search_history {
+            let query: String = entry.query.trim().chars().take(200).collect();
+            if query.is_empty() {
+                continue;
+            }
+            sqlx::query(
+                "INSERT INTO search_history (profile_id, query, searched_at) VALUES (?, ?, ?)
+                 ON CONFLICT(profile_id, query) DO UPDATE SET
+                    searched_at = CASE WHEN excluded.searched_at > searched_at
+                                       THEN excluded.searched_at ELSE searched_at END",
+            )
+            .bind(DEFAULT_PROFILE_ID)
+            .bind(&query)
+            .bind(entry.searched_at.to_rfc3339())
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+            summary.search_history += 1;
+        }
+        sqlx::query(
+            "DELETE FROM search_history WHERE profile_id = ? AND query NOT IN (
+                SELECT query FROM search_history WHERE profile_id = ? ORDER BY searched_at DESC LIMIT 50
+             )",
+        )
+        .bind(DEFAULT_PROFILE_ID)
+        .bind(DEFAULT_PROFILE_ID)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+
+        // Add-ons are restored from the manifest snapshot embedded in the
+        // backup, so a new device does not need to refetch them to list them.
+        for addon in &payload.addons {
+            if addon.id.trim().is_empty() || addon.manifest_url.trim().is_empty() {
+                return Err(LaflixError::Validation("backup contains an add-on without an id or manifest URL".into()));
+            }
+            self.upsert_addon(addon).await?;
+            summary.addons += 1;
         }
         Ok(summary)
     }
@@ -269,7 +405,18 @@ mod tests {
 
         let target = Database::connect_memory().await.unwrap();
         let first = target.import_backup(&backup).await.unwrap();
-        assert_eq!(first, ImportSummary { watchlist: 1, favorites: 0, progress: 1, collections: 1 });
+        assert_eq!(
+            first,
+            ImportSummary {
+                watchlist: 1,
+                favorites: 0,
+                progress: 1,
+                collections: 1,
+                watch_history: 0,
+                search_history: 0,
+                addons: 0
+            }
+        );
         let second = target.import_backup(&backup).await.unwrap();
         assert_eq!(second.collections, 1);
         assert_eq!(target.list_collections().await.unwrap().len(), 1);

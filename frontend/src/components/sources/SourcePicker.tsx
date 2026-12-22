@@ -10,6 +10,7 @@ import {
   RefreshCw,
   SearchX,
   Server,
+  X,
 } from 'lucide-react';
 import type { MetaDetail, PlaybackProgress, StreamCandidate, Video } from '@/types/api';
 import { api, errorMessage } from '@/lib/api';
@@ -109,6 +110,7 @@ export function SourcePicker({
 
   const autoKeyRef = useRef<string | null>(null);
   const manualAttemptedRef = useRef(false);
+  const requestSeqRef = useRef(0);
 
   const streamsQuery = useQuery({
     queryKey: ['streams', media.type, media.id, episode?.id ?? null],
@@ -147,16 +149,36 @@ export function SourcePicker({
 
   const autoKey = `${media.type}:${media.id}:${episode?.id ?? 'movie'}`;
 
+  const cancelPending = useCallback(() => {
+    // Invalidate the in-flight start so a late response can never navigate,
+    // then tell the backend to abort probing / torrent metadata immediately.
+    requestSeqRef.current += 1;
+    setAutoStarting(false);
+    resetPlay();
+    void api.webplayer.command({ action: 'cancelStart' }).catch(() => undefined);
+    void api.player.command({ action: 'stop' }).catch(() => undefined);
+  }, [resetPlay]);
+
   const startPlayback = useCallback(
     (source: StreamCandidate) => {
+      const requestId = (requestSeqRef.current += 1);
       mutatePlay(buildPlayRequest(media, episode, source, startSeconds), {
         onSuccess: (state) => {
+          if (requestId !== requestSeqRef.current) {
+            // Cancelled while the backend was already committing the session;
+            // clean up the orphan so it does not play/download invisibly.
+            if (state.mode === 'embedded') {
+              void api.webplayer.command({ action: 'stop' }).catch(() => undefined);
+            }
+            return;
+          }
           setAutoStarting(false);
           onPlayed?.(state);
           onClose();
           navigate('/player');
         },
         onError: () => {
+          if (requestId !== requestSeqRef.current) return;
           setAutoStarting(false);
         },
       });
@@ -164,11 +186,20 @@ export function SourcePicker({
     [mutatePlay, media, episode, startSeconds, onPlayed, onClose, navigate],
   );
 
+  // Cancel any in-flight start when the picker unmounts (route change).
+  useEffect(() => {
+    return () => {
+      requestSeqRef.current += 1;
+      void api.webplayer.command({ action: 'cancelStart' }).catch(() => undefined);
+    };
+  }, []);
+
   // Reset transient UI when the modal closes.
   useEffect(() => {
     if (open) return;
     autoKeyRef.current = null;
     manualAttemptedRef.current = false;
+    requestSeqRef.current += 1;
     setAutoStarting(false);
     setQualityFilter('all');
     setSort('recommended');
@@ -216,9 +247,9 @@ export function SourcePicker({
   ]);
 
   const handleClose = useCallback(() => {
-    if (playPending) return;
+    if (playPending) cancelPending();
     onClose();
-  }, [onClose, playPending]);
+  }, [cancelPending, onClose, playPending]);
 
   const handleManualSelect = (source: StreamCandidate) => {
     if (playPending) return;
@@ -268,15 +299,17 @@ export function SourcePicker({
       </InlineNotice>
     ) : null;
 
+  const playErrorText = playError !== null && playError !== undefined ? errorMessage(playError) : '';
+  // A cancellation is not a failure; hide the conflict error from the cancelled start.
   const playErrorNotice =
-    playError !== null && playError !== undefined ? (
+    playError !== null && playError !== undefined && !/cancelled/i.test(playErrorText) ? (
       <InlineNotice tone="error">
         <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <div className="min-w-0">
               <p className="font-medium text-[#ff8b90]">Playback could not start</p>
-              <p className="mt-0.5 break-words text-copy-secondary">{errorMessage(playError)}</p>
+              <p className="mt-0.5 break-words text-copy-secondary">{playErrorText}</p>
             </div>
           </div>
           {engineError ? (
@@ -296,9 +329,20 @@ export function SourcePicker({
 
   const pendingNotice = playPending ? (
     <InlineNotice className="border-brand/25 bg-brand/[0.06] text-white">
-      <span className="flex items-center gap-2.5" role="status">
-        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-brand" aria-hidden />
-        <span className="font-medium">{pendingLabel}</span>
+      <span className="flex w-full min-w-0 items-center justify-between gap-3">
+        <span className="flex min-w-0 items-center gap-2.5" role="status">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-brand" aria-hidden />
+          <span className="min-w-0 truncate font-medium">{pendingLabel}</span>
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          className="shrink-0"
+          icon={<X className="h-3.5 w-3.5" aria-hidden />}
+          onClick={cancelPending}
+        >
+          Cancel
+        </Button>
       </span>
     </InlineNotice>
   ) : null;

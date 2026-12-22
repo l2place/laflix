@@ -189,7 +189,7 @@ Migrations run automatically when `Database::connect` opens the pool (`sqlx::mig
 - **Completion**: at `playback.completedThreshold` percent (default 92, valid 80–99), or forced when playback ends with `reason=eof` in the final persist.
 - **History**: one row appended per finalized session when `privacy.saveWatchHistory` is true and position ≥ 1 s. Rewatching appends another row.
 - **Settings**: `PUT /api/settings` validates and normalises every field before saving. Torrent download limit is applied live to the running engine. Add-on timeout and local-network permission are read at startup only.
-- **Backups**: `GET /api/backup` exports watchlist, favorites, progress, collections and settings as JSON (version 1). `POST /api/backup` validates settings before mutating and merges (nothing is deleted; collections match by name).
+- **Data files / backups**: `GET /api/backup` exports a version-2 JSON snapshot: watchlist, favorites, progress, collections, watch history, search history, settings, installed add-ons and providers (provider header values decrypted from the local key). `POST /api/backup` validates settings/providers before mutating and merges (nothing is deleted; collections match by name; history de-duplicated; add-ons reloaded into the manager; providers re-sealed with the receiving device's `secret.key`). Version 1 files still import. This is the account-free cross-device sync path.
 
 ## Frontend structure
 

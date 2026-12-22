@@ -83,6 +83,19 @@ impl AddonManager {
         self.read_addons().get(id).cloned()
     }
 
+    /// Re-read the persisted add-on set into the in-memory cache (used after
+    /// backup import writes add-ons directly to the database).
+    pub async fn reload(&self) -> Result<()> {
+        let _guard = self.mutations.lock().await;
+        let persisted = self.store.list_addons().await.map_err(map_store_error)?;
+        let mut map = HashMap::with_capacity(persisted.len());
+        for addon in persisted {
+            map.insert(addon.id.clone(), addon);
+        }
+        *self.write_addons() = map;
+        Ok(())
+    }
+
     /// Accepts `https://host/manifest.json`, `https://host` or `https://host/`.
     /// Fetches + validates manifest, upserts by manifest id, persists.
     pub async fn install(&self, manifest_url: &str) -> Result<InstalledAddon> {

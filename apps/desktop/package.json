@@ -1,7 +1,7 @@
 {
   "name": "laflix-desktop",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "LAFLIX desktop shell — Tauri 2 wrapper around the LAFLIX Rust core.",
   "license": "MIT",
   "scripts": {

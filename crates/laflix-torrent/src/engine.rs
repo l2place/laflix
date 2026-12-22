@@ -58,6 +58,13 @@ impl Drop for EngineInner {
     }
 }
 
+async fn wait_for_cancel(token: &Option<CancellationToken>) {
+    match token {
+        Some(token) => token.cancelled().await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
 impl TorrentEngine {
     /// Starts a librqbit session (DHT on, persistence off, uploads disabled)
     /// and a localhost-only Axum bridge on an ephemeral port. `download_dir` is
@@ -153,8 +160,24 @@ impl TorrentEngine {
         req: TorrentStreamRequest,
         opts: TorrentOptions,
     ) -> Result<TorrentStatus> {
+        self.start_cancellable(req, opts, None).await
+    }
+
+    /// Like [`Self::start`], but aborts promptly (cleaning up any partial
+    /// registration) when `cancel` is cancelled — used by the UI when the user
+    /// cancels a slow metadata fetch to pick another source.
+    pub async fn start_cancellable(
+        &self,
+        req: TorrentStreamRequest,
+        opts: TorrentOptions,
+        cancel: Option<CancellationToken>,
+    ) -> Result<TorrentStatus> {
         let identity = identity_from_request(&req)?;
         let id = identity.info_hash.clone();
+        let is_cancelled = || cancel.as_ref().is_some_and(CancellationToken::is_cancelled);
+        if is_cancelled() {
+            return Err(LaflixError::Conflict("torrent start cancelled".into()));
+        }
 
         // Restarting the same info hash replaces the previous entry/torrent.
         // Keep files on disk (cleanup=false) so a re-add can resume them.
@@ -180,14 +203,23 @@ impl TorrentEngine {
             list_only: true,
             ..Default::default()
         };
-        let list_result = tokio::time::timeout(
+        let list_future = tokio::time::timeout(
             METADATA_TIMEOUT,
             self.inner.session.add_torrent(
                 AddTorrent::from_url(identity.magnet.clone()),
                 Some(list_options),
             ),
-        )
-        .await;
+        );
+        tokio::pin!(list_future);
+        let list_result = tokio::select! {
+            biased;
+            _ = wait_for_cancel(&cancel) => {
+                // Remove anything the aborted metadata pass may have registered.
+                let _ = self.stop(&id, true).await;
+                return Err(LaflixError::Conflict("torrent metadata fetch cancelled".into()));
+            }
+            res = &mut list_future => res,
+        };
 
         let list = match list_result {
             Err(_) => {
@@ -273,6 +305,10 @@ impl TorrentEngine {
             ..Default::default()
         };
 
+        if is_cancelled() {
+            let _ = self.stop(&id, true).await;
+            return Err(LaflixError::Conflict("torrent start cancelled".into()));
+        }
         // Reuse bytes resolved by the list-only pass: no second metadata fetch.
         let add_result = self
             .inner
@@ -285,6 +321,10 @@ impl TorrentEngine {
             .map_err(|e| {
                 LaflixError::Upstream(format!("failed to start torrent {id}: {e:#}"))
             })?;
+        if is_cancelled() {
+            let _ = self.stop(&id, true).await;
+            return Err(LaflixError::Conflict("torrent start cancelled".into()));
+        }
 
         let handle: Arc<ManagedTorrent> = match add_result {
             AddTorrentResponse::Added(_, handle)

@@ -739,25 +739,73 @@ async fn library_collections_progress_backup_and_providers_flow() {
     assert_eq!(streams["providersQueried"], json!(["Add-on streams"]));
     assert!(!streams["sources"].as_array().unwrap().iter().any(|s| s["providerName"] == "Direct Test"));
 
-    // --- backup export / import ---
+    // --- backup export / import (v2: library + history + add-ons + providers) ---
+    let (status, _) = h
+        .post(
+            "/api/history",
+            json!({
+                "mediaId": "tt1000001", "type": "movie", "title": "The Test Movie",
+                "durationSeconds": 6000.0, "completed": false
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    h.state.db.add_search_history("dune").await.unwrap();
+
     let (status, backup) = h.get("/api/backup").await;
     assert_eq!(status, StatusCode::OK, "{backup}");
-    assert_eq!(backup["version"], 1);
+    assert_eq!(backup["version"], 2);
     assert_eq!(backup["watchlist"].as_array().unwrap().len(), 1);
     assert_eq!(backup["favorites"].as_array().unwrap().len(), 1);
     assert_eq!(backup["progress"].as_array().unwrap().len(), 1);
     assert_eq!(backup["collections"].as_array().unwrap().len(), 1);
+    assert_eq!(backup["watchHistory"].as_array().unwrap().len(), 1);
+    assert_eq!(backup["searchHistory"].as_array().unwrap().len(), 1);
+    assert_eq!(backup["addons"].as_array().unwrap().len(), 1);
+    assert_eq!(backup["addons"][0]["manifestUrl"], format!("{}/manifest.json", h.addon_base));
+    assert_eq!(backup["providers"].as_array().unwrap().len(), 1);
+    // The portable file carries the decrypted header so another device can re-seal it.
+    assert_eq!(backup["providers"][0]["config"]["headers"][0]["value"], "Bearer super-secret-token");
     assert_eq!(backup["settings"]["appearance"]["accentColor"], "#00FFAA");
 
     let (status, imported) = h.post("/api/backup", backup.clone()).await;
     assert_eq!(status, StatusCode::OK, "{imported}");
     assert_eq!(imported["watchlist"], 1);
+    assert_eq!(imported["watchHistory"], 1);
+    assert_eq!(imported["searchHistory"], 1);
+    assert_eq!(imported["addons"], 1);
+    assert_eq!(imported["providers"], 1);
     assert_eq!(imported["settingsApplied"], true);
-    // Idempotent: importing again does not duplicate collections.
+    // Idempotent: importing again does not duplicate collections, history or add-ons.
     let (_, imported2) = h.post("/api/backup", backup.clone()).await;
     assert_eq!(imported2["collections"], 1);
+    assert_eq!(imported2["watchHistory"], 1);
+    assert_eq!(imported2["addons"], 1);
     let (_, cols) = h.get("/api/collections").await;
     assert_eq!(cols.as_array().unwrap().len(), 1);
+    assert_eq!(h.state.db.list_history(10).await.unwrap().len(), 1);
+    assert_eq!(h.state.addons.list().len(), 1);
+    // Imported provider credentials are sealed again with this device's key.
+    let raw_after: String = sqlx::query_scalar("SELECT config_json FROM providers WHERE id = ?")
+        .bind(&provider_id)
+        .fetch_one(h.state.db.pool())
+        .await
+        .unwrap();
+    assert!(!raw_after.contains("super-secret-token"), "import wrote plaintext header to SQLite");
+    assert!(raw_after.contains("valueSealed"));
+
+    // Version 1 files (no history/add-ons/providers) still import cleanly.
+    let mut v1 = backup.clone();
+    v1["version"] = json!(1);
+    if let Some(obj) = v1.as_object_mut() {
+        for key in ["watchHistory", "searchHistory", "addons", "providers"] {
+            obj.remove(key);
+        }
+    }
+    let (status, imported_v1) = h.post("/api/backup", v1).await;
+    assert_eq!(status, StatusCode::OK, "{imported_v1}");
+    assert_eq!(imported_v1["watchHistory"], 0);
+    assert_eq!(imported_v1["addons"], 0);
 
     let mut bad_backup = backup.clone();
     bad_backup["version"] = json!(99);
@@ -1020,6 +1068,54 @@ async fn embedded_webplayer_transcode_seek_audio_flow() {
     let hls_dir = h.state.paths.cache_dir.join("hls").join(&session_id);
     assert!(!hls_dir.exists(), "HLS temp dir should be cleaned on stop");
 
+    teardown(h).await;
+}
+
+#[tokio::test]
+async fn embedded_webplayer_start_can_be_cancelled_while_probing() {
+    let h = setup().await;
+    // A listener that accepts connections and never replies keeps FFprobe
+    // waiting on the media URL, so `/api/webplayer/start` stays in flight.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let blackhole = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    let request = json!({
+        "source": {
+            "id": "slow:0", "providerId": "p", "providerName": "Slow", "title": "Slow",
+            "sourceType": "http", "url": format!("http://{addr}/stream.m3u8"),
+            "availability": "available", "compatibility": "supported", "score": 1.0
+        },
+        "mediaId": "tt0000002", "type": "movie", "title": "Slow Movie", "startPositionSeconds": 0
+    });
+    let started = std::time::Instant::now();
+    let cancel_task = async {
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        h.post("/api/webplayer/command", json!({ "action": "cancelStart" })).await
+    };
+    let start_task = h.post("/api/webplayer/start", request);
+    let ((start_status, start_body), (cancel_status, cancel_body)) = tokio::join!(start_task, cancel_task);
+    assert_eq!(cancel_status, StatusCode::OK, "{cancel_body}");
+    assert_eq!(start_status, StatusCode::CONFLICT, "{start_body}");
+    assert_eq!(start_body["error"]["code"], "conflict");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "cancel took {:?}",
+        started.elapsed()
+    );
+    let (_, state) = h.get("/api/webplayer/state").await;
+    assert!(state.is_null(), "cancelled start must not publish a session");
+
+    // Cancelling with nothing pending is a harmless no-op.
+    let (s, body) = h.post("/api/webplayer/command", json!({ "action": "cancelStart" })).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body.is_null());
+
+    blackhole.abort();
     teardown(h).await;
 }
 
