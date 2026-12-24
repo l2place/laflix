@@ -1,4 +1,4 @@
-﻿[workspace]
+[workspace]
 resolver = "2"
 members = [
     "crates/laflix-core",
@@ -44,7 +44,7 @@ dirs = "5"
 futures = "0.3"
 hex = "0.4"
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls", "disable-upload"] }
-parking_lot = "0.12"
+parking_lot = "0.13"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "deflate"] }
 ring = "0.17"
