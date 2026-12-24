@@ -37,6 +37,8 @@ export default function MpvPlayerPage() {
 
   // PlayerPage renders outside AppShell, so it applies appearance itself.
   const { data: settings } = useSettings();
+  const skipSeconds = Math.max(1, settings?.playback.skipSeconds ?? 10);
+  const skipLongSeconds = Math.max(1, settings?.playback.skipLongSeconds ?? 30);
   useEffect(() => {
     if (settings) applyAppearance(settings);
   }, [settings]);
@@ -292,7 +294,7 @@ export default function MpvPlayerPage() {
       if (key === 'ArrowLeft' || key === 'ArrowRight') {
         if (!active) return;
         event.preventDefault();
-        const step = event.shiftKey ? 30 : 10;
+        const step = event.shiftKey ? skipLongSeconds : skipSeconds;
         sendCommand({ action: 'seekBy', deltaSeconds: key === 'ArrowLeft' ? -step : step });
         return;
       }
@@ -328,7 +330,7 @@ export default function MpvPlayerPage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sendCommand, wake, leavePlayer, replay]);
+  }, [sendCommand, wake, leavePlayer, replay, skipSeconds, skipLongSeconds]);
 
   if (playerQuery.isPending) {
     return (
@@ -485,7 +487,7 @@ export default function MpvPlayerPage() {
         />
       ) : null}
 
-      {isTorrentSession ? <PlayerTorrentHud session={activeSession} /> : null}
+      {isTorrentSession ? <PlayerTorrentHud session={activeSession} visible={controlsVisible} /> : null}
       {showStats ? <PlayerStatsPanel state={state} /> : null}
 
       <PlayerTopBar
@@ -521,6 +523,7 @@ export default function MpvPlayerPage() {
         onInteraction={wake}
         showStats={showStats}
         onToggleStats={() => setShowStats((value) => !value)}
+        skipSeconds={skipSeconds}
       />
 
       {playerQuery.isError ? (

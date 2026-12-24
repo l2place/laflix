@@ -84,6 +84,14 @@ function validateSettings(settings: Settings): string | null {
   ) {
     return 'Completed threshold must be between 80% and 99%.';
   }
+  const skipSeconds = settings.playback.skipSeconds ?? 10;
+  if (!Number.isFinite(skipSeconds) || skipSeconds < 1 || skipSeconds > 120) {
+    return 'Skip step must be between 1 and 120 seconds.';
+  }
+  const skipLongSeconds = settings.playback.skipLongSeconds ?? 30;
+  if (!Number.isFinite(skipLongSeconds) || skipLongSeconds < 5 || skipLongSeconds > 600) {
+    return 'Long skip must be between 5 and 600 seconds.';
+  }
   const languages = streaming.preferredLanguages;
   if (languages.some((lang) => lang.trim() === '')) {
     return 'Preferred languages cannot be empty.';

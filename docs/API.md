@@ -83,7 +83,7 @@ Malformed JSON bodies or query parameters are rejected by Axum's extractors (HTT
 ```json
 {
   "appName": "LAFLIX",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "apiVersion": "1",
   "status": {
     "addonsInstalled": 3,
@@ -331,6 +331,7 @@ Used by the default in-window player (HTML5 `<video>` + hls.js). Auth is require
 | POST | `/api/webplayer/start` | `PlayRequest` (same shape as `/api/play`) | `WebPlayerSession` (mode `direct` or `hls`, status `preparing`/`ready`) |
 | GET | `/api/webplayer/state` | — | `WebPlayerSession` or `null` |
 | POST | `/api/webplayer/command` | `WebPlayerCommand` | `WebPlayerSession` for `seek`/`setAudio`/`setSpeed`, `null` for `stop`/`cancelStart` |
+| POST | `/api/webplayer/sync-subtitle` | `{ cues: [{ start, end }], positionSeconds? }` | `{ offsetSeconds, confidence, margin, confident, analyzedSeconds, windowStartSeconds }` |
 | GET | `/api/webplayer/hls/{sessionId}/e{epoch}/{file}` | `index.m3u8` or `seg_NNNNN.ts` | HLS playlist (`application/vnd.apple.mpegurl`, `no-store`) or MPEG-TS segment (`video/mp2t`) |
 | POST | `/api/history` | `HistoryAddRequest` | `{ "added": true, "id": number }` (appends a watch-history row; used by the embedded player) |
 
@@ -351,6 +352,7 @@ Used by the default in-window player (HTML5 `<video>` + hls.js). Auth is require
 - `seek`/`setAudio` restart FFmpeg in a new `epoch` directory; the client reattaches the new `streamUrl` and maps `startOffsetSeconds` onto the absolute timeline.
 - `setSpeed` accepts `0.5..=50` (400 `invalid_input` otherwise). Speeds `<= 16` are applied natively by the client (`HTMLMediaElement.playbackRate`); if the current epoch is a turbo stream, the backend restarts a normal 1× stream at `positionSeconds` in a new epoch. Speeds `> 16` (25×, 50×) restart FFmpeg at `positionSeconds` with a time-compressed stream (`streamSpeed = speed`, `setpts`/`fps` + `atempo`, 2 s segments, H.264/AAC). Seeking/audio switches keep the current `streamSpeed`. A `direct` session upgrades to `hls` on its first turbo speed (requires FFmpeg; `503 unavailable` otherwise).
 - In a turbo epoch the media element's `currentTime` runs on the compressed timeline; source time is `startOffsetSeconds + currentTime * streamSpeed`.
+- `POST /api/webplayer/sync-subtitle` automatically aligns subtitle cues to the active session's audio. The backend extracts up to 240 s around `positionSeconds` (30 s lead, clamped inside the media) as 8 kHz mono PCM with FFmpeg, computes 50 ms log-RMS frames, merges the cue intervals and cross-correlates cue activity against audio energy for offsets from −60 s to +60 s in 0.05 s steps. `confident` is true only when the best correlation is ≥ 0.10 and leads the best far-away peak (outside ±2 s) by ≥ 0.02 — and when the audio has real dynamic range (log-RMS std ≥ 0.25) and cues don't cover > 85% of the window. Apply `offsetSeconds` to every cue time (positive = subtitles later) only when `confident`; max 5,000 cues; empty cues → 400; no FFmpeg / no active session / unknown duration → 503. The player also keeps manual timing controls (−5 s / −0.5 s / +0.5 s / +5 s / Reset) in the subtitle menu.
 - `cancelStart` aborts an in-flight `POST /api/webplayer/start` (torrent metadata fetch, FFprobe probe, FFmpeg spawn) and returns `null`; the cancelled start responds `409 conflict` (`"playback start cancelled"`). Safe no-op when nothing is starting. `stop` also cancels a pending start. A newer `start` supersedes an older pending one.
 - HLS file names are validated (`index.m3u8` or `seg_<digits>.ts`); requests for inactive sessions or missing segments return 404.
 
@@ -458,7 +460,7 @@ Validation (`400 validation_failed` unless noted): `name` non-empty and ≤ 80 c
 | Section | Fields (defaults) | Rules |
 | --- | --- | --- |
 | `general` | `language` (`"en"`), `defaultPage` (`"home"`), `startupBehavior` (`"home"`), `resumeLastSession` (`false`) | language 1–16 chars; defaultPage `home|discover|library`; startupBehavior `home|restore_last`. |
-| `playback` | `preferredQuality` (`"auto"`), `preferredAudioLanguage` (`"en"`), `subtitleLanguage` (`""`), `playerEngine` (`"embedded"`), `resumeBehavior` (`"always"`), `autoPlayNext` (`true`), `subtitleScale` (`100`), `completedThreshold` (`92`) | quality `auto|4k|2160p|1080p|720p|480p`; engine `embedded|auto|mpv` (`embedded` is default; `auto` falls back to mpv when embedded start fails); resume `always|ask|never`; scale 75–200; threshold 80–99. |
+| `playback` | `preferredQuality` (`"auto"`), `preferredAudioLanguage` (`"en"`), `subtitleLanguage` (`""`), `playerEngine` (`"embedded"`), `resumeBehavior` (`"always"`), `autoPlayNext` (`true`), `subtitleScale` (`100`), `completedThreshold` (`92`), `skipSeconds` (`10`), `skipLongSeconds` (`30`) | quality `auto|4k|2160p|1080p|720p|480p`; engine `embedded|auto|mpv` (`embedded` is default; `auto` falls back to mpv when embedded start fails); resume `always|ask|never`; scale 75–200; threshold 80–99; skipSeconds 1–120 (←/→ and skip buttons); skipLongSeconds 5–600 (Shift+←/→). Missing fields in older settings default safely. |
 | `streaming` | `autoSelectSource` (`true`), `maxQuality` (`"auto"`), `preferredLanguages` (`["en"]`), `sourcePreferences` (default order), `torrentDownloadDir` (`""`), `torrentMaxDownloadKbps` (`null`), `torrentMaxUploadKbps` (`0`), `torrentListenPort` (`null`), `torrentStopAfterPlayback` (`true`), `torrentPieceDeadlineMs` (`30000`), `addonTimeoutSeconds` (`20`) | maxQuality as above; languages deduped/trimmed, cap 12, each ≤ 24 chars; sourcePreferences deduped, default if empty; download dir ≤ 500 chars; download cap `null` or 64..=10 000 000; **upload cap forced to 0**; listen port `null` or 1024–65535; piece deadline clamped 5000–120000; add-on timeout clamped 5–120. |
 | `addons` | `autoCheckUpdates` (`true`), `healthCheckIntervalMinutes` (`120`), `allowLocalNetworkAddons` (`false`) | interval clamped 5–1440; timeout/local-network changes take effect after restart. |
 | `appearance` | `theme` (`"dark"`), `accentColor` (`"#E50914"`), `posterSize` (`"md"`), `reduceMotion` (`false`), `tvMode` (`"auto"`), `showTitlesOnCards` (`true`), `backdropQuality` (`"high"`) | theme `dark|black`; accent `#RRGGBB` (uppercased); posterSize `sm|md|lg`; tvMode `auto|on|off`; invalid backdropQuality falls back to `high`. |

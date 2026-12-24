@@ -3,12 +3,18 @@ import { CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import { useUiStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 
-export function Toaster() {
+export function Toaster({ placement = 'bottom-right' }: { placement?: 'bottom-right' | 'top-center' } = {}) {
   const toasts = useUiStore((s) => s.toasts);
   const dismiss = useUiStore((s) => s.dismissToast);
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-20 z-[200] flex flex-col items-center gap-2 px-4 sm:bottom-6 sm:items-end sm:px-6">
+    <div
+      className={
+        placement === 'top-center'
+          ? 'pointer-events-none fixed inset-x-0 top-20 z-[200] flex flex-col items-center gap-2 px-4'
+          : 'pointer-events-none fixed inset-x-0 bottom-20 z-[200] flex flex-col items-center gap-2 px-4 sm:bottom-6 sm:items-end sm:px-6'
+      }
+    >
       <AnimatePresence initial={false}>
         {toasts.map((toast) => {
           const Icon = toast.tone === 'success' ? CheckCircle2 : toast.tone === 'error' ? XCircle : Info;

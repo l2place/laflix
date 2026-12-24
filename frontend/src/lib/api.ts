@@ -29,6 +29,7 @@ import type {
   StreamCandidate,
   StreamsResponse,
   SubtitleConvertResult,
+  SubtitleSyncResult,
   SubtitleTrack,
   TorrentStatus,
   UpdateCollectionRequest,
@@ -389,6 +390,15 @@ export const api = {
     start: (body: PlayRequest) =>
       apiRequest<WebPlayerSession>('/api/webplayer/start', { method: 'POST', body, timeoutMs: 120_000 }),
     state: () => apiRequest<WebPlayerSession | null>('/api/webplayer/state'),
+    syncSubtitle: (
+      cues: Array<{ start: number; end: number }>,
+      positionSeconds: number,
+    ) =>
+      apiRequest<SubtitleSyncResult>('/api/webplayer/sync-subtitle', {
+        method: 'POST',
+        body: { cues, positionSeconds },
+        timeoutMs: 60_000,
+      }),
     command: (command: WebPlayerCommand) =>
       apiRequest<WebPlayerSession | null>('/api/webplayer/command', {
         method: 'POST',

@@ -29,6 +29,16 @@ const RESUME_OPTIONS: LabeledOption[] = [
   { value: 'never', label: 'Always start from the beginning' },
 ];
 
+const SKIP_OPTIONS: LabeledOption[] = [5, 10, 15, 20, 30, 45, 60].map((seconds) => ({
+  value: String(seconds),
+  label: `${seconds} seconds`,
+}));
+
+const LONG_SKIP_OPTIONS: LabeledOption[] = [15, 30, 45, 60, 90, 120, 180, 300].map((seconds) => ({
+  value: String(seconds),
+  label: `${seconds} seconds`,
+}));
+
 function EngineStatusRow({
   ok,
   label,
@@ -175,6 +185,20 @@ export function PlaybackSection({
             value={value.subtitleLanguage}
             options={[{ value: '', label: 'Off' }, ...withCurrent(LANGUAGES, value.subtitleLanguage)]}
             onChange={(event) => onChange({ ...value, subtitleLanguage: event.target.value })}
+          />
+          <SelectInput
+            label="Skip step (← / →)"
+            hint="How far the arrow keys and the skip buttons jump."
+            value={String(value.skipSeconds ?? 10)}
+            options={withCurrent(SKIP_OPTIONS, String(value.skipSeconds ?? 10))}
+            onChange={(event) => onChange({ ...value, skipSeconds: Number(event.target.value) })}
+          />
+          <SelectInput
+            label="Long skip (Shift + ← / →)"
+            hint="How far Shift + arrow jumps forward or back."
+            value={String(value.skipLongSeconds ?? 30)}
+            options={withCurrent(LONG_SKIP_OPTIONS, String(value.skipLongSeconds ?? 30))}
+            onChange={(event) => onChange({ ...value, skipLongSeconds: Number(event.target.value) })}
           />
           <div className="sm:col-span-2">
             <SelectInput

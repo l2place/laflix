@@ -1,7 +1,7 @@
 {
   "name": "laflix",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "LAFLIX ? open-source cinematic streaming shell (Rust core + React UI + Tauri 2 desktop shell).",
   "license": "MIT",
   "scripts": {

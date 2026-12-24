@@ -24,6 +24,10 @@ use laflix_database::Database;
 use laflix_security::{validate_url, UrlPolicy};
 use laflix_torrent::TorrentEngine;
 use serde::{Deserialize, Serialize};
+use crate::subtitle_sync::{
+    analyze_alignment, SyncSubtitleRequest, SyncSubtitleResult, SYNC_MAX_WINDOW_SECONDS,
+    SYNC_SAMPLE_RATE,
+};
 use serde_json::Value;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
@@ -93,6 +97,8 @@ fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(local) = dirs::data_local_dir() {
         dirs.push(local.join("Programs").join("ffmpeg").join("bin"));
+        // Destination used by the Windows installer's automatic FFmpeg setup.
+        dirs.push(local.join("LAFLIX").join("ffmpeg").join("bin"));
     }
     if let Some(program_files) = std::env::var_os("ProgramFiles") {
         dirs.push(PathBuf::from(program_files).join("ffmpeg").join("bin"));
@@ -1299,6 +1305,115 @@ impl WebPlayer {
             }
             WebPlayerCommand::CancelStart | WebPlayerCommand::Stop => unreachable!("handled above"),
         }
+    }
+
+    /// Automatically align subtitle cues with the audio of the active
+    /// session. Extracts a short mono PCM window around `position_seconds`
+    /// with FFmpeg and cross-correlates audio energy against subtitle
+    /// activity; only a clearly separated correlation peak is marked
+    /// `confident` (the frontend applies the offset only when confident).
+    pub async fn sync_subtitles(&self, request: &SyncSubtitleRequest) -> Result<SyncSubtitleResult> {
+        if request.cues.len() > 5_000 {
+            return Err(LaflixError::InvalidInput("too many subtitle cues to align (max 5000)".into()));
+        }
+        let cues: Vec<(f64, f64)> = request
+            .cues
+            .iter()
+            .filter(|c| c.start.is_finite() && c.end.is_finite() && c.end > c.start)
+            .map(|c| (c.start, c.end))
+            .collect();
+        if cues.is_empty() {
+            return Err(LaflixError::InvalidInput("no subtitle cues to align".into()));
+        }
+        let tools = self
+            .tools
+            .as_ref()
+            .ok_or_else(|| LaflixError::Unavailable("FFmpeg is required for subtitle auto-sync".into()))?;
+        let (input, duration, position) = {
+            let mut inner = self.inner.lock().await;
+            let live = inner
+                .live
+                .as_mut()
+                .ok_or_else(|| LaflixError::Unavailable("no active embedded playback session".into()))?;
+            Self::refresh_live(live);
+            let pos = if request.position_seconds.is_finite() {
+                request.position_seconds.max(0.0)
+            } else {
+                live.info.start_offset_seconds.max(0.0)
+            };
+            (live.input.clone(), live.info.duration_seconds, pos)
+        };
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err(LaflixError::Unavailable(
+                "media duration is unknown; subtitle auto-sync needs a known length".into(),
+            ));
+        }
+        let span = duration.min(SYNC_MAX_WINDOW_SECONDS);
+        // Aim the analysis window at where the user currently is (30 s lead),
+        // clamped so the full window stays inside the media.
+        let window_start = (position - 30.0).clamp(0.0, (duration - span).max(0.0));
+
+        let mut command = Command::new(&tools.ffmpeg);
+        command.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+        if window_start > 0.05 {
+            command.args(["-ss", &format!("{window_start:.3}")]);
+        }
+        command.args([
+            "-t",
+            &format!("{span:.3}"),
+            "-i",
+            &input,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            &SYNC_SAMPLE_RATE.to_string(),
+            "-f",
+            "s16le",
+            "pipe:1",
+        ]);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        hide_console(&mut command);
+        let output = tokio::time::timeout(Duration::from_secs(45), command.output())
+            .await
+            .map_err(|_| LaflixError::Timeout("audio analysis timed out while syncing subtitles".into()))?
+            .map_err(|e| LaflixError::Io(format!("could not extract audio for subtitle sync: {e}")))?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            let snippet: String = err.trim().chars().take(280).collect();
+            return Err(LaflixError::Upstream(format!(
+                "could not analyse audio for subtitle sync{}",
+                if snippet.is_empty() { String::new() } else { format!(": {snippet}") }
+            )));
+        }
+        let samples: Vec<i16> = output
+            .stdout
+            .chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let outcome = analyze_alignment(&cues, &samples, window_start, span);
+        tracing::debug!(
+            offset = outcome.offset_seconds,
+            confidence = outcome.confidence,
+            margin = outcome.margin,
+            confident = outcome.confident,
+            cues = cues.len(),
+            window_start,
+            span,
+            "subtitle auto-sync analysed"
+        );
+        Ok(SyncSubtitleResult {
+            offset_seconds: outcome.offset_seconds,
+            confidence: outcome.confidence,
+            margin: outcome.margin,
+            confident: outcome.confident,
+            analyzed_seconds: span,
+            window_start_seconds: window_start,
+        })
     }
 
     /// Serve one HLS playlist/segment file for the active session.

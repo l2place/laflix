@@ -10,6 +10,7 @@ pub mod error;
 pub mod player;
 pub mod routes;
 pub mod secrets;
+pub mod subtitle_sync;
 pub mod webplayer;
 
 use std::sync::Arc;
@@ -41,6 +42,12 @@ use crate::webplayer::WebPlayer;
 pub const APP_NAME: &str = "LAFLIX";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const API_VERSION: &str = "1";
+/// Official Torrentio add-on manifest used by the installer's optional
+/// post-install step (https://torrentio.org).
+pub const TORRENTIO_MANIFEST_URL: &str = "https://torrentio.strem.fun/manifest.json";
+/// Marker written by the Windows installer when the user opts in to
+/// automatic Torrentio installation. Contains the manifest URL to install.
+pub const INSTALL_TORRENTIO_FLAG: &str = "install-torrentio.flag";
 
 /// Shared state for every route handler.
 #[derive(Clone)]
@@ -83,6 +90,44 @@ impl AppState {
             settings.addons.allow_local_network_addons,
         )
         .await?;
+
+        // Optional installer step: the Windows setup can write a marker so the
+        // first launch automatically installs the Torrentio add-on. The marker
+        // body is the manifest URL (falls back to the official one if empty).
+        let torrentio_flag = paths.data_dir.join(INSTALL_TORRENTIO_FLAG);
+        if torrentio_flag.is_file() {
+            let manifest_url = match tokio::fs::read_to_string(&torrentio_flag).await {
+                Ok(text) => {
+                    let cleaned = text.trim().trim_start_matches('\u{feff}').trim().to_string();
+                    if cleaned.is_empty() {
+                        TORRENTIO_MANIFEST_URL.to_string()
+                    } else {
+                        cleaned
+                    }
+                }
+                Err(_) => TORRENTIO_MANIFEST_URL.to_string(),
+            };
+            let _ = tokio::fs::remove_file(&torrentio_flag).await;
+            let addons_for_torrentio = addons.clone();
+            tokio::spawn(async move {
+                match addons_for_torrentio.install(&manifest_url).await {
+                    Ok(addon) => tracing::info!(
+                        addon = %addon.id,
+                        url = %manifest_url,
+                        "auto-installed the add-on requested by the installer"
+                    ),
+                    Err(LaflixError::Conflict(_)) => tracing::info!(
+                        url = %manifest_url,
+                        "installer-requested add-on is already installed"
+                    ),
+                    Err(err) => tracing::warn!(
+                        %err,
+                        url = %manifest_url,
+                        "could not auto-install the installer-requested add-on"
+                    ),
+                }
+            });
+        }
 
         let metadata = Arc::new(MetadataEngine::new(
             addons.clone(),

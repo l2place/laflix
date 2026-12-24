@@ -71,6 +71,10 @@ pub struct PlaybackSettings {
     pub subtitle_scale: u32,
     /// Automatically mark an item completed at this percentage.
     pub completed_threshold: u32,
+    /// Seconds skipped by ArrowLeft / ArrowRight (and the skip buttons).
+    pub skip_seconds: u32,
+    /// Seconds skipped by Shift+ArrowLeft / Shift+ArrowRight.
+    pub skip_long_seconds: u32,
 }
 
 impl Default for PlaybackSettings {
@@ -84,6 +88,8 @@ impl Default for PlaybackSettings {
             auto_play_next: true,
             subtitle_scale: 100,
             completed_threshold: 92,
+            skip_seconds: 10,
+            skip_long_seconds: 30,
         }
     }
 }

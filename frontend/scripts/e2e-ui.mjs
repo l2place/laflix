@@ -150,6 +150,37 @@ try {
   );
   check('settings restore save works', true);
 
+  // Configurable skip durations: save via Playback settings UI, then restore.
+  await page.goto(`${baseUrl}/settings?section=playback`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('main', { timeout: 15000 });
+  await page.waitForTimeout(700);
+  await page.getByLabel(/Skip step/).selectOption('15');
+  await page.getByLabel(/Long skip/).selectOption('60');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.waitForFunction(
+    async ({ base, tok }) => {
+      const r = await fetch(`${base}/api/settings`, { headers: { Authorization: `Bearer ${tok}` } });
+      const s = await r.json();
+      return s.playback.skipSeconds === 15 && s.playback.skipLongSeconds === 60;
+    },
+    { base: apiBase, tok: token },
+    { timeout: 15000 },
+  );
+  const skipSaved = await api('/api/settings');
+  check(
+    'skip durations save from Settings ? Playback',
+    skipSaved.playback.skipSeconds === 15 && skipSaved.playback.skipLongSeconds === 60,
+    `step=${skipSaved.playback.skipSeconds}s ? Shift=${skipSaved.playback.skipLongSeconds}s`,
+  );
+  await page.screenshot({ path: path.join(outDir, 'ui-04b-settings-playback-skip.png') });
+  await api('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify({
+      ...skipSaved,
+      playback: { ...skipSaved.playback, skipSeconds: 10, skipLongSeconds: 30 },
+    }),
+  });
+
   await page.goto(`${baseUrl}/settings?section=appearance`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(900);
   await page.screenshot({ path: path.join(outDir, 'ui-05-settings-appearance.png') });

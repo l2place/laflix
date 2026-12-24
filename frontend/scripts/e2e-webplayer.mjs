@@ -163,6 +163,23 @@ try {
   await page.waitForTimeout(900);
   await page.screenshot({ path: path.join(outDir, 'webplayer-01-playing.png') });
 
+  // Timeline tooltip when aiming at the seek bar (30 s fixture → 50% = 0:15).
+  const seekBar = page.locator('input[aria-label="Seek"]');
+  const seekBox = await seekBar.boundingBox();
+  if (seekBox) {
+    await page.mouse.move(seekBox.x + seekBox.width * 0.5, seekBox.y + seekBox.height / 2);
+    const tooltip = page.getByRole('tooltip');
+    await tooltip.waitFor({ timeout: 4000 });
+    const tooltipText = (await tooltip.innerText()).replace(/\s+/g, ' ').trim();
+    check(
+      'aiming at the timeline shows a time tooltip',
+      /0:15/.test(tooltipText) && /50%/.test(tooltipText),
+      tooltipText,
+    );
+    await page.screenshot({ path: path.join(outDir, 'webplayer-01b-seek-tooltip.png') });
+    await page.mouse.move(720, 420);
+  }
+
   console.log('\n2) Pause / resume / seek / speed / mute / volume');
   await page.mouse.move(720, 500);
   await page.waitForTimeout(300);
@@ -236,11 +253,50 @@ try {
   );
   const subCount = await subMenu.getByRole('menuitemradio').count();
   check('subtitle menu lists add-on tracks', subCount > 2, `${subCount} entries`);
+  // Deterministic auto-sync response for the UI check; the real alignment
+  // algorithm is covered by Rust unit + FFmpeg integration tests and by the
+  // manual Auto-sync call below (tone-only fixture → no confident match).
+  await page.route('**/api/webplayer/sync-subtitle', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        offsetSeconds: -1.25,
+        confidence: 0.82,
+        margin: 0.41,
+        confident: true,
+        analyzedSeconds: 30,
+        windowStartSeconds: 0,
+      }),
+    }),
+  );
   await subMenu.getByRole('menuitemradio').filter({ hasText: /eng/i }).first().click();
   await page.waitForTimeout(2500);
   await page.screenshot({ path: path.join(outDir, 'webplayer-04-subtitles.png') });
   await page.getByRole('button', { name: /^Subtitles$/ }).click();
-  await page.getByRole('menu', { name: 'Subtitles' }).waitFor({ timeout: 5000 });
+  const subMenu2 = page.getByRole('menu', { name: 'Subtitles' });
+  await subMenu2.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(400);
+  const timingText = (await subMenu2.innerText()).replace(/\s+/g, ' ');
+  check(
+    'auto-sync applies a confident subtitle offset',
+    /-1\.25s/.test(timingText) && /Auto-matched -1\.25s/.test(timingText) && /82%/.test(timingText),
+    timingText.slice(timingText.indexOf('Subtitle timing'), timingText.indexOf('Subtitle timing') + 100),
+  );
+  await subMenu2.getByRole('button', { name: 'Shift subtitles 0.5 seconds later' }).click();
+  const nudgedText = (await subMenu2.innerText()).replace(/\s+/g, ' ');
+  check('subtitle timing nudge +0.5s works', /-0\.75s/.test(nudgedText), nudgedText.slice(nudgedText.indexOf('Subtitle timing'), nudgedText.indexOf('Subtitle timing') + 70));
+  await subMenu2.getByRole('button', { name: 'Shift subtitles 5 seconds earlier' }).click();
+  const nudgedText2 = (await subMenu2.innerText()).replace(/\s+/g, ' ');
+  check('subtitle timing nudge -5s works', /-5\.75s/.test(nudgedText2), nudgedText2.slice(nudgedText2.indexOf('Subtitle timing'), nudgedText2.indexOf('Subtitle timing') + 70));
+  await subMenu2.getByRole('button', { name: /^Reset$/ }).click();
+  const resetText = (await subMenu2.innerText()).replace(/\s+/g, ' ');
+  check('subtitle timing reset returns to 0.00s', /0\.00s/.test(resetText), resetText.slice(resetText.indexOf('Subtitle timing'), resetText.indexOf('Subtitle timing') + 70));
+  await page.unroute('**/api/webplayer/sync-subtitle');
+  await subMenu2.getByRole('button', { name: /^Auto-sync$/ }).click();
+  await subMenu2.getByText('No confident match').waitFor({ timeout: 15000 });
+  check('manual Auto-sync reports no confident match on tone-only audio', true);
+  await page.screenshot({ path: path.join(outDir, 'webplayer-04b-subtitle-sync.png') });
   await page
     .waitForFunction(
       () => {
@@ -363,6 +419,14 @@ try {
   await api('/api/webplayer/command', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
 
   console.log('\n7) High-speed playback — native rates up to 16x, FFmpeg turbo 50x');
+  const turboOriginalSettings = await api('/api/settings');
+  await api('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify({
+      ...turboOriginalSettings,
+      playback: { ...turboOriginalSettings.playback, skipSeconds: 5, skipLongSeconds: 45 },
+    }),
+  });
   const turboStart = await api('/api/webplayer/start', {
     method: 'POST',
     body: JSON.stringify({
@@ -391,6 +455,31 @@ try {
     null,
     { timeout: 30000 },
   );
+
+  // Custom skip durations from Settings → Playback: 5 s normal, 45 s with Shift.
+  await page.mouse.move(720, 500);
+  await page.keyboard.press('k');
+  await page.waitForFunction(() => document.querySelector('video')?.paused === true, null, { timeout: 5000 });
+  const skipT0 = await page.evaluate(() => document.querySelector('video').currentTime);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(320);
+  const skipT1 = await page.evaluate(() => document.querySelector('video').currentTime);
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.waitForTimeout(320);
+  const skipT2 = await page.evaluate(() => document.querySelector('video').currentTime);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.waitForTimeout(320);
+  const skipT3 = await page.evaluate(() => document.querySelector('video').currentTime);
+  check(
+    'configurable skip durations: → +5 s, Shift+→ +45 s, Shift+← −45 s',
+    Math.abs(skipT1 - skipT0 - 5) < 0.7 &&
+      Math.abs(skipT2 - skipT1 - 45) < 0.8 &&
+      Math.abs(skipT3 - skipT2 + 45) < 0.8,
+    `Δ ${(skipT1 - skipT0).toFixed(1)}s / ${(skipT2 - skipT1).toFixed(1)}s / ${(skipT3 - skipT2).toFixed(1)}s`,
+  );
+  await page.keyboard.press('k');
+  await page.waitForFunction(() => document.querySelector('video')?.paused === false, null, { timeout: 5000 });
+  await api('/api/settings', { method: 'PUT', body: JSON.stringify(turboOriginalSettings) }).catch(() => {});
 
   // Native 4x applies to the element, no FFmpeg restart.
   await page.mouse.move(720, 500);
@@ -712,6 +801,14 @@ try {
       const body = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
       check('HUD shows seeders + live peers + torrent progress', /Seeds\s+\d+/.test(body) && /Peers\s+\d+/.test(body) && /%/.test(body), (body.match(/Seeds[^↑]*↑ 0 B\/s/) || [''])[0]);
       await page.screenshot({ path: path.join(outDir, 'webplayer-07-torrent.png') });
+      // The HUD now fades away with the player controls and returns on mouse move.
+      await page.mouse.move(5, 5);
+      await page.waitForTimeout(3400);
+      const hudFaded = await page.locator('[data-torrent-hud]').evaluate((el) => el.classList.contains('opacity-0'));
+      await page.mouse.move(720, 500);
+      await page.waitForTimeout(350);
+      const hudReturned = await page.locator('[data-torrent-hud]').evaluate((el) => !el.classList.contains('opacity-0'));
+      check('torrent HUD fades with hidden controls and returns on mouse move', hudFaded && hudReturned);
       await api('/api/webplayer/command', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
     }
   }
