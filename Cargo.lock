@@ -828,7 +828,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2504,7 +2504,7 @@ dependencies = [
  "laflix-security",
  "laflix-subtitles",
  "laflix-torrent",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2599,7 +2599,7 @@ name = "laflix-player"
 version = "0.5.0"
 dependencies = [
  "laflix-core",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "tokio",
@@ -2671,7 +2671,7 @@ dependencies = [
  "futures",
  "laflix-core",
  "librqbit",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "tempfile",
