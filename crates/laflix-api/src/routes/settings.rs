@@ -46,6 +46,12 @@ pub fn validate_settings(mut s: Settings) -> Result<Settings> {
     if !(80..=99).contains(&s.playback.completed_threshold) {
         return Err(err("completedThreshold must be between 80 and 99"));
     }
+    if !(1..=120).contains(&s.playback.skip_seconds) {
+        return Err(err("skipSeconds must be between 1 and 120"));
+    }
+    if !(5..=600).contains(&s.playback.skip_long_seconds) {
+        return Err(err("skipLongSeconds must be between 5 and 600"));
+    }
     s.playback.preferred_audio_language = s.playback.preferred_audio_language.trim().to_string();
     s.playback.subtitle_language = s.playback.subtitle_language.trim().to_string();
 
@@ -182,6 +188,41 @@ mod tests {
         let mut s = Settings::default();
         s.general.default_page = "evil".into();
         assert!(validate_settings(s).is_err());
+    }
+
+    #[test]
+    fn skip_durations_validate_and_keep_defaults() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.playback.skip_seconds, 10);
+        assert_eq!(defaults.playback.skip_long_seconds, 30);
+        // Older stored settings without the skip fields deserialize to defaults.
+        let old: Settings = serde_json::from_value(serde_json::json!({
+            "playback": { "preferredQuality": "1080p", "playerEngine": "embedded" }
+        }))
+        .unwrap();
+        assert_eq!(old.playback.skip_seconds, 10);
+        assert_eq!(old.playback.skip_long_seconds, 30);
+
+        let mut s = Settings::default();
+        s.playback.skip_seconds = 0;
+        assert!(validate_settings(s).is_err());
+        let mut s = Settings::default();
+        s.playback.skip_seconds = 121;
+        assert!(validate_settings(s).is_err());
+        let mut s = Settings::default();
+        s.playback.skip_seconds = 15;
+        s.playback.skip_long_seconds = 4;
+        assert!(validate_settings(s).is_err());
+        let mut s = Settings::default();
+        s.playback.skip_seconds = 15;
+        s.playback.skip_long_seconds = 601;
+        assert!(validate_settings(s).is_err());
+        let mut s = Settings::default();
+        s.playback.skip_seconds = 15;
+        s.playback.skip_long_seconds = 60;
+        let out = validate_settings(s).unwrap();
+        assert_eq!(out.playback.skip_seconds, 15);
+        assert_eq!(out.playback.skip_long_seconds, 60);
     }
 
     #[test]

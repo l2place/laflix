@@ -12,6 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository infrastructure: README, docs set (`docs/ARCHITECTURE.md`, `API.md`, `ADDONS.md`, `PROVIDERS.md`, `PLAYBACK.md`, `SECURITY.md`, `DEVELOPMENT.md`, `TESTING.md`, `ANDROID_TV.md`, `IMPLEMENTATION_STATUS.md`, `ROADMAP.md`), setup/dev/build/test scripts, GitHub Actions CI, issue and PR templates, Dependabot configuration.
 - Android TV shell source scaffold under `apps/android/` (Kotlin + WebViewAssetLoader + `LaflixAndroid` JS bridge). Not compiled or tested yet.
 
+## [0.5.0] - 2026-12-24
+
+### Added
+
+- **Windows setup installs the media engine automatically.** The NSIS installer runs `nsis/install-ffmpeg.ps1` during install: if no `ffmpeg.exe` + `ffprobe.exe` pair is already on `PATH` or in the known folders, it downloads the FFmpeg essentials build (gyan.dev, about 120 MB) and extracts only `ffmpeg.exe` and `ffprobe.exe` into `%LOCALAPPDATA%\LAFLIX\ffmpeg\bin`. FFmpeg discovery now searches that folder, so HLS/DASH/MKV/HEVC/torrent/local playback works immediately after setup with no manual step. Existing installs are detected and skipped.
+- **Optional Torrentio auto-install from the setup finish screen.** A custom NSIS page after installation offers "Install Torrentio add-on automatically on first start" (checked on a fresh install; unchecked when an existing `%APPDATA%\LAFLIX\laflix.db` is found, so removed add-ons are not silently reinstalled). Checking it writes `%APPDATA%\LAFLIX\install-torrentio.flag`; the Rust backend consumes the flag on startup and installs `https://torrentio.strem.fun/manifest.json` (Torrentio, https://torrentio.org) asynchronously. Already-installed is treated as success; failures are logged and the add-on store stays usable.
+- **Configurable skip durations.** Settings → Playback has **Skip step (← / →)** (default 10 s, presets 5–60 s, valid 1–120) and **Long skip (Shift + ← / →)** (default 30 s, presets 15–300 s, valid 5–600). Both fields (`skipSeconds`, `skipLongSeconds`) are validated in `PUT /api/settings`, default for older saved settings/backups, and drive the embedded player's arrow keys, Shift+arrow, ± skip buttons and tooltips — and the optional mpv engine's shortcut/buttons too.
+- **Timeline tooltip while aiming at the seek bar.** Hovering or dragging the embedded player's seek bar shows a floating bubble with the target time (`m:ss`/`h:mm:ss`) and percent at the pointer; it hides on pointer leave/blur.
+- **Torrent HUD auto-hides with the player controls.** The embedded player's torrent panel (filename, progress bar, speed/bytes, seeds/peers/upload) now fades out with the auto-hiding control overlay and returns on mouse move; the optional mpv engine's `PlayerTorrentHud` does the same.
+
+- **Automatic subtitle sync + manual timing controls.** Selecting any subtitle track (or automatic preferred-language selection) calls `POST /api/webplayer/sync-subtitle`: FFmpeg extracts up to 240 s around playback as 8 kHz mono PCM, the backend computes 50 ms log-RMS energy frames and cross-correlates them with merged cue intervals across offsets −60…+60 s (0.05 s steps). A shift is applied automatically only for a strong, separated peak (`confident`: correlation ≥ 0.10, margin ≥ 0.02 outside ±2 s, log-RMS std ≥ 0.25, coverage ≤ 85%). The subtitle menu now shows **Subtitle timing** with the current offset, an Auto-sync button + status, manual nudge buttons (−5 s, −0.5 s, +0.5 s, +5 s) and Reset; the offset shifts the cue overlay lookup (`currentAbs − subtitleOffset`) and the stats panel shows the offset. Player toasts moved to top-center so they no longer cover bottom controls.
+
+### Fixed
+
+- Removed a duplicated Windows-console note in `docs/PLAYBACK.md` and refreshed the playback intro to reflect the embedded default.
+
 ## [0.4.1] - 2026-12-23
 
 ### Fixed

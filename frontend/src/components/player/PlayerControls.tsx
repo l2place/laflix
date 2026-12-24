@@ -81,6 +81,7 @@ export function PlayerControls({
   onInteraction,
   showStats,
   onToggleStats,
+  skipSeconds,
 }: {
   state: PlayerState;
   session: PlaybackSessionInfo;
@@ -97,8 +98,10 @@ export function PlayerControls({
   onInteraction: () => void;
   showStats: boolean;
   onToggleStats: () => void;
+  skipSeconds?: number;
 }) {
   const [previewSeek, setPreviewSeek] = useState<number | null>(null);
+  const skip = Math.max(1, skipSeconds ?? 10);
 
   const duration = Math.max(0, Number.isFinite(state.durationSeconds) ? state.durationSeconds : 0);
   const position = clamp(Number.isFinite(state.positionSeconds) ? state.positionSeconds : 0, 0, duration);
@@ -240,23 +243,23 @@ export function PlayerControls({
               </button>
 
               <IconButton
-                label="Back 10 seconds"
+                label={`Back ${skip} seconds`}
                 disabled={!canSeek}
-                onClick={() => commandFromControl({ action: 'seekBy', deltaSeconds: -10 })}
+                onClick={() => commandFromControl({ action: 'seekBy', deltaSeconds: -skip })}
               >
                 <span className="relative inline-flex items-center justify-center">
                   <RotateCcw className="h-5 w-5" aria-hidden />
-                  <span className="absolute text-[0.46rem] font-bold leading-none">10</span>
+                  <span className="absolute text-[0.44rem] font-bold leading-none">{skip}</span>
                 </span>
               </IconButton>
               <IconButton
-                label="Forward 10 seconds"
+                label={`Forward ${skip} seconds`}
                 disabled={!canSeek}
-                onClick={() => commandFromControl({ action: 'seekBy', deltaSeconds: 10 })}
+                onClick={() => commandFromControl({ action: 'seekBy', deltaSeconds: skip })}
               >
                 <span className="relative inline-flex items-center justify-center">
                   <RotateCw className="h-5 w-5" aria-hidden />
-                  <span className="absolute text-[0.46rem] font-bold leading-none">10</span>
+                  <span className="absolute text-[0.44rem] font-bold leading-none">{skip}</span>
                 </span>
               </IconButton>
 

@@ -250,6 +250,36 @@ async fn teardown(h: Harness) {
 }
 
 #[tokio::test]
+async fn installer_torrentio_flag_is_consumed_and_auto_installs_addon() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_roots(tmp.path().join("data"), tmp.path().join("cache"));
+    paths.ensure().unwrap();
+    {
+        let db = Database::connect(&paths.db_path).await.unwrap();
+        let mut settings = Settings::default();
+        settings.addons.allow_local_network_addons = true;
+        settings.streaming.addon_timeout_seconds = 5;
+        db.save_settings(&settings).await.unwrap();
+        db.close().await;
+    }
+    let (addon_base, _mock_handle) = spawn_mock_addon().await;
+    let flag = paths.data_dir.join(laflix_api::INSTALL_TORRENTIO_FLAG);
+    std::fs::write(&flag, format!("{addon_base}/manifest.json\n")).unwrap();
+
+    let state = AppState::initialize(paths.clone(), TOKEN.to_string()).await.unwrap();
+    assert!(!flag.exists(), "installer flag must be consumed on startup");
+    let mut installed = false;
+    for _ in 0..100 {
+        if state.addons.list().iter().any(|addon| addon.id == "org.test.mock") {
+            installed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(installed, "installer-requested add-on was not auto-installed");
+}
+
+#[tokio::test]
 async fn auth_bootstrap_and_empty_home() {
     let h = setup().await;
 
@@ -1175,6 +1205,77 @@ async fn embedded_webplayer_start_can_be_cancelled_while_probing() {
         blackhole.abort();
     }
 
+    teardown(h).await;
+}
+
+#[tokio::test]
+async fn embedded_subtitle_auto_sync_aligns_delayed_cues() {
+    let Some(tools) = laflix_api::webplayer::discover_ffmpeg_tools().await else {
+        eprintln!("skipping subtitle auto-sync test: ffmpeg/ffprobe not available");
+        return;
+    };
+    let fixture_dir = tempfile::tempdir().unwrap();
+    let mkv = fixture_dir.path().join("SyncTest.mkv");
+    let generated = std::process::Command::new(&tools.ffmpeg)
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=320x180:r=25:d=14",
+            "-f", "lavfi", "-i",
+            "aevalsrc=if(between(t\\,2\\,3)+between(t\\,5\\,6)+between(t\\,8\\,9)+between(t\\,11\\,12)\\,0.45*sin(2*PI*440*t)\\,0):s=48000:d=14",
+            "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-preset", "ultrafast", "-c:a", "aac", "-shortest",
+        ])
+        .arg(&mkv)
+        .output();
+    match generated {
+        Ok(out) if out.status.success() => {}
+        _ => {
+            eprintln!("skipping subtitle auto-sync test: could not generate the audio fixture");
+            return;
+        }
+    }
+
+    let h = setup().await;
+    let request = json!({
+        "source": {
+            "id": "local:sync", "providerId": "local", "providerName": "Local Sync",
+            "title": "Sync Test", "sourceType": "local", "url": mkv.to_string_lossy(),
+            "availability": "available", "compatibility": "supported", "score": 1.0
+        },
+        "mediaId": "tt0000004", "type": "movie", "title": "Sync Test", "startPositionSeconds": 0
+    });
+    let (status, started) = h.post("/api/webplayer/start", request).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+
+    // Subtitle cues are 1.5 s later than the tone bursts; auto-sync should
+    // return -1.5 s (show subtitles 1.5 s earlier to line up).
+    let delayed = json!({
+        "cues": [
+            { "start": 3.5, "end": 4.5 }, { "start": 6.5, "end": 7.5 },
+            { "start": 9.5, "end": 10.5 }, { "start": 12.5, "end": 13.5 }
+        ],
+        "positionSeconds": 0.0
+    });
+    let (status, synced) = h.post("/api/webplayer/sync-subtitle", delayed).await;
+    assert_eq!(status, StatusCode::OK, "{synced}");
+    assert_eq!(synced["confident"], true, "{synced}");
+    let offset = synced["offsetSeconds"].as_f64().unwrap();
+    assert!((offset + 1.5).abs() <= 0.3, "offset={offset} full={synced}");
+    assert!(synced["confidence"].as_f64().unwrap() > 0.3, "{synced}");
+    assert!(synced["analyzedSeconds"].as_f64().unwrap() > 13.0);
+    assert!(synced["windowStartSeconds"].as_f64().unwrap() < 0.1);
+
+    // Uniform cue coverage has no timing structure: no confident shift.
+    let uniform = json!({ "cues": [{ "start": 0.0, "end": 14.0 }], "positionSeconds": 0.0 });
+    let (status, low) = h.post("/api/webplayer/sync-subtitle", uniform).await;
+    assert_eq!(status, StatusCode::OK, "{low}");
+    assert_eq!(low["confident"], false, "{low}");
+
+    // Empty / invalid cues are rejected cleanly.
+    let (status, _) = h.post("/api/webplayer/sync-subtitle", json!({ "cues": [] })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let _ = h.post("/api/webplayer/command", json!({ "action": "stop" })).await;
     teardown(h).await;
 }
 

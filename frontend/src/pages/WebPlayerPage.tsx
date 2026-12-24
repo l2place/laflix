@@ -79,6 +79,8 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: settings } = useSettings();
+  const skipSeconds = Math.max(1, settings?.playback.skipSeconds ?? 10);
+  const skipLongSeconds = Math.max(1, settings?.playback.skipLongSeconds ?? 30);
 
   useEffect(() => {
     if (settings) applyAppearance(settings);
@@ -108,6 +110,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
   const [showStats, setShowStats] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
+  const [seekHover, setSeekHover] = useState<{ pct: number; time: number } | null>(null);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -116,6 +119,11 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
   const [selectedSubtitleLabel, setSelectedSubtitleLabel] = useState<string | null>(null);
   const [cues, setCues] = useState<VttCue[]>([]);
   const [subtitleLoading, setSubtitleLoading] = useState(false);
+  const [subtitleOffset, setSubtitleOffset] = useState(0);
+  const [subtitleSyncState, setSubtitleSyncState] = useState<
+    'idle' | 'analyzing' | 'synced' | 'unmatched' | 'error'
+  >('idle');
+  const [subtitleSyncInfo, setSubtitleSyncInfo] = useState<{ confidence: number; margin: number } | null>(null);
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -135,6 +143,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
   const autoSubtitleTriedRef = useRef<string | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const hoverControlsRef = useRef(false);
+  const subtitleSyncSeqRef = useRef(0);
 
   // Reset per-session bookkeeping.
   useEffect(() => {
@@ -149,6 +158,10 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     setSwitching(false);
     setBuffering(true);
     setSpeed(session.streamSpeed && session.streamSpeed > 1 ? session.streamSpeed : 1);
+    subtitleSyncSeqRef.current += 1;
+    setSubtitleOffset(0);
+    setSubtitleSyncState('idle');
+    setSubtitleSyncInfo(null);
     setCues([]);
     setSelectedSubtitleId(null);
     setSelectedSubtitleLabel(null);
@@ -748,6 +761,20 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     });
   }, [seekTo]);
 
+  const updateSeekHover = useCallback(
+    (clientX: number, input: HTMLInputElement) => {
+      const dur = mediaDuration > 0 ? mediaDuration : session.durationSeconds;
+      const rect = input.getBoundingClientRect();
+      if (dur <= 0 || rect.width <= 0) {
+        setSeekHover(null);
+        return;
+      }
+      const pct = clamp((clientX - rect.left) / rect.width, 0, 1);
+      setSeekHover({ pct, time: pct * dur });
+    },
+    [mediaDuration, session.durationSeconds],
+  );
+
   // Subtitles: external add-on tracks fetched with the session's video hints.
   const subtitlesQuery = useQuery({
     queryKey: ['web-subtitles', session.mediaType, session.mediaId, session.episodeId ?? null, session.sessionId, subtitleTick],
@@ -767,26 +794,93 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     retry: 1,
   });
 
-  const selectSubtitle = useCallback(async (track: SubtitleTrack | null) => {
-    setActiveMenu(null);
-    if (!track) {
-      setSelectedSubtitleId(null);
-      setSelectedSubtitleLabel(null);
-      setCues([]);
-      return;
-    }
-    setSubtitleLoading(true);
-    try {
-      const result = await api.streams.convertSubtitle({ url: track.url, format: track.format || null });
-      setCues(parseVtt(result.vtt));
-      setSelectedSubtitleId(track.id);
-      setSelectedSubtitleLabel(track.label || track.lang);
-    } catch (err) {
-      toast(`Subtitle could not be loaded: ${errorMessage(err)}`, 'error');
-    } finally {
-      setSubtitleLoading(false);
-    }
+  const runSubtitleSync = useCallback(
+    async (nextCues: VttCue[], mode: 'auto' | 'manual') => {
+      if (nextCues.length < 2) {
+        setSubtitleSyncState('unmatched');
+        return;
+      }
+      const seq = (subtitleSyncSeqRef.current += 1);
+      setSubtitleSyncState('analyzing');
+      try {
+        const result = await api.webplayer.syncSubtitle(
+          nextCues.slice(0, 5000).map((c) => ({ start: c.start, end: c.end })),
+          absoluteTime(),
+        );
+        if (seq !== subtitleSyncSeqRef.current) return;
+        setSubtitleSyncInfo({ confidence: result.confidence, margin: result.margin });
+        if (result.confident) {
+          setSubtitleOffset(result.offsetSeconds);
+          setSubtitleSyncState('synced');
+          if (mode === 'manual' || Math.abs(result.offsetSeconds) >= 0.05) {
+            const sign = result.offsetSeconds > 0 ? '+' : '';
+            toast(`Subtitles auto-synced (${sign}${result.offsetSeconds.toFixed(2)}s)`, 'success');
+          }
+        } else {
+          if (mode === 'auto') setSubtitleOffset(0);
+          setSubtitleSyncState('unmatched');
+          if (mode === 'manual') {
+            toast('Auto-sync found no confident match — nudge the timing manually.', 'info');
+          }
+        }
+      } catch (err) {
+        if (seq !== subtitleSyncSeqRef.current) return;
+        setSubtitleSyncState('error');
+        if (mode === 'manual') {
+          toast(`Subtitle auto-sync failed: ${errorMessage(err)}`, 'error');
+        }
+      }
+    },
+    [absoluteTime],
+  );
+
+  const nudgeSubtitleOffset = useCallback((delta: number) => {
+    subtitleSyncSeqRef.current += 1;
+    setSubtitleSyncState('idle');
+    setSubtitleSyncInfo(null);
+    setSubtitleOffset((current) => Math.round((current + delta) * 100) / 100);
   }, []);
+
+  const resetSubtitleOffset = useCallback(() => {
+    subtitleSyncSeqRef.current += 1;
+    setSubtitleSyncState('idle');
+    setSubtitleSyncInfo(null);
+    setSubtitleOffset(0);
+  }, []);
+
+  const selectSubtitle = useCallback(
+    async (track: SubtitleTrack | null) => {
+      setActiveMenu(null);
+      if (!track) {
+        subtitleSyncSeqRef.current += 1;
+        setSelectedSubtitleId(null);
+        setSelectedSubtitleLabel(null);
+        setSubtitleOffset(0);
+        setSubtitleSyncState('idle');
+        setSubtitleSyncInfo(null);
+        setCues([]);
+        return;
+      }
+      subtitleSyncSeqRef.current += 1;
+      setSubtitleOffset(0);
+      setSubtitleSyncState('idle');
+      setSubtitleSyncInfo(null);
+      setSubtitleLoading(true);
+      try {
+        const result = await api.streams.convertSubtitle({ url: track.url, format: track.format || null });
+        const parsed = parseVtt(result.vtt);
+        setCues(parsed);
+        setSelectedSubtitleId(track.id);
+        setSelectedSubtitleLabel(track.label || track.lang);
+        void runSubtitleSync(parsed, 'auto');
+      } catch (err) {
+        toast(`Subtitle could not be loaded: ${errorMessage(err)}`, 'error');
+      } finally {
+        setSubtitleLoading(false);
+      }
+    },
+    [runSubtitleSync],
+  );
 
   // Auto-pick the preferred subtitle language once per session when available.
   useEffect(() => {
@@ -876,11 +970,11 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
       } else if (key === 'ArrowLeft') {
         event.preventDefault();
         wakeControls();
-        actionsRef.current.seekBy(event.shiftKey ? -30 : -10);
+        actionsRef.current.seekBy(event.shiftKey ? -skipLongSeconds : -skipSeconds);
       } else if (key === 'ArrowRight') {
         event.preventDefault();
         wakeControls();
-        actionsRef.current.seekBy(event.shiftKey ? 30 : 10);
+        actionsRef.current.seekBy(event.shiftKey ? skipLongSeconds : skipSeconds);
       } else if (key === 'ArrowUp') {
         event.preventDefault();
         wakeControls();
@@ -902,7 +996,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [wakeControls]);
+  }, [wakeControls, skipSeconds, skipLongSeconds]);
 
   // -------------------------------------------------------------- video events
 
@@ -958,7 +1052,26 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
   const duration = mediaDuration > 0 ? mediaDuration : session.durationSeconds;
   const displayTime = seekPreview ?? currentAbs;
   const progressPct = duration > 0 ? clamp((displayTime / duration) * 100, 0, 100) : 0;
-  const activeCueText = useMemo(() => activeCue(cues, currentAbs)?.text ?? null, [cues, currentAbs]);
+  const activeCueText = useMemo(
+    () => activeCue(cues, currentAbs - subtitleOffset)?.text ?? null,
+    [cues, currentAbs, subtitleOffset],
+  );
+  const formatSubtitleOffset = (value: number) => {
+    const rounded = Math.round(value * 100) / 100;
+    return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}s`;
+  };
+  const subtitleSyncStatus =
+    subtitleSyncState === 'analyzing'
+      ? 'Analysing audio…'
+      : subtitleSyncState === 'synced'
+        ? `Auto-matched ${formatSubtitleOffset(subtitleOffset)}${subtitleSyncInfo ? ` ? ${Math.round(subtitleSyncInfo.confidence * 100)}%` : ''}`
+        : subtitleSyncState === 'unmatched'
+          ? 'No confident match'
+          : subtitleSyncState === 'error'
+            ? 'Auto-sync unavailable'
+            : subtitleOffset !== 0
+              ? 'Manual offset'
+              : 'Auto-sync ready';
   const audioTracks = session.audioTracks ?? [];
   const selectedAudio = audioTracks.find((t) => t.selected) ?? audioTracks[0];
   const showLoading = !error && (switching || session.status === 'preparing' || buffering) && !ended;
@@ -1125,7 +1238,14 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
 
       {/* Torrent / peers HUD */}
       {isTorrent ? (
-        <div className="pointer-events-none absolute left-4 top-24 z-20 w-[min(340px,calc(100vw-2rem))] rounded-xl border border-white/10 bg-black/60 px-3.5 py-2.5 text-xs text-white/85 backdrop-blur-md sm:left-6">
+        <div
+          data-torrent-hud
+          aria-hidden={hidden || undefined}
+          className={cn(
+            'pointer-events-none absolute left-4 top-24 z-20 w-[min(340px,calc(100vw-2rem))] rounded-xl border border-white/10 bg-black/60 px-3.5 py-2.5 text-xs text-white/85 backdrop-blur-md transition-opacity duration-300 sm:left-6',
+            hidden ? 'opacity-0' : 'opacity-100',
+          )}
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-semibold text-white">{torrent?.name ?? session.sourceTitle}</span>
             <span className="shrink-0 tabular-nums text-white/70">
@@ -1179,7 +1299,10 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
               ['Dropped frames', droppedFrames !== null ? String(droppedFrames) : '—'],
               ['Audio stream', selectedAudio ? trackLabel(selectedAudio, 0) : 'none'],
               ['Audio tracks', audioTracks.length ? `${audioTracks.length} (${trackMeta(selectedAudio ?? audioTracks[0]!)})` : '—'],
-              ['Subtitles', selectedSubtitleLabel ?? 'off'],
+              [
+                'Subtitles',
+                `${selectedSubtitleLabel ?? 'off'}${subtitleOffset !== 0 ? ` · ${formatSubtitleOffset(subtitleOffset)}` : ''}`,
+              ],
               ...(isTorrent
                 ? ([
                     ['Seeders', String(session.seeders ?? '—')],
@@ -1350,6 +1473,53 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
           {activeMenu === 'subtitles' ? (
             <div role="menu" aria-label="Subtitles">
               <p className="px-2 pb-1.5 pt-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-copy-muted">Subtitles</p>
+              <div className="mb-1.5 rounded-lg border border-white/[0.07] bg-white/[0.025] p-2">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <span className="text-[0.66rem] font-semibold uppercase tracking-[0.12em] text-copy-muted">Subtitle timing</span>
+                  <span className="text-xs font-semibold tabular-nums text-white/90">{formatSubtitleOffset(subtitleOffset)}</span>
+                </div>
+                <div className="mt-2 grid grid-cols-4 gap-1">
+                  {([
+                    ['-5s', -5, 'Shift subtitles 5 seconds earlier'],
+                    ['-0.5s', -0.5, 'Shift subtitles 0.5 seconds earlier'],
+                    ['+0.5s', 0.5, 'Shift subtitles 0.5 seconds later'],
+                    ['+5s', 5, 'Shift subtitles 5 seconds later'],
+                  ] as [string, number, string][]).map(([label, delta, title]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={cues.length === 0}
+                      title={title}
+                      aria-label={title}
+                      onClick={() => nudgeSubtitleOffset(delta)}
+                      className="rounded-md border border-white/10 bg-white/[0.04] px-1 py-1.5 text-[0.7rem] font-semibold tabular-nums text-white/85 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={cues.length < 2 || subtitleSyncState === 'analyzing'}
+                    onClick={() => void runSubtitleSync(cues, 'manual')}
+                    className="shrink-0 rounded-md border border-brand/40 bg-brand/15 px-2 py-1 text-[0.7rem] font-semibold text-white transition-colors hover:bg-brand/25 disabled:opacity-40"
+                  >
+                    Auto-sync
+                  </button>
+                  <button
+                    type="button"
+                    disabled={subtitleOffset === 0 && subtitleSyncState === 'idle'}
+                    onClick={resetSubtitleOffset}
+                    className="shrink-0 rounded-md border border-white/10 px-2 py-1 text-[0.7rem] font-medium text-copy-secondary transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+                  >
+                    Reset
+                  </button>
+                  <span role="status" className="min-w-0 flex-1 truncate text-[0.66rem] text-copy-muted" title={subtitleSyncStatus}>
+                    {subtitleSyncStatus}
+                  </span>
+                </div>
+              </div>
               <button
                 type="button"
                 role="menuitemradio"
@@ -1443,27 +1613,46 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
           <span className="w-12 shrink-0 text-right text-xs font-medium tabular-nums text-white/90 sm:w-14 sm:text-sm">
             {formatSeconds(displayTime)}
           </span>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(1, duration || 1)}
-            step={1}
-            value={Math.min(displayTime, Math.max(1, duration || 1))}
-            disabled={duration <= 0}
-            onChange={(event) => setSeekPreview(Number(event.target.value))}
-            onPointerUp={commitSeekPreview}
-            onTouchEnd={commitSeekPreview}
-            onKeyUp={(event) => {
-              if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
-                commitSeekPreview();
-              }
-            }}
-            aria-label="Seek"
-            className="player-range min-w-0 flex-1"
-            style={{
-              background: `linear-gradient(to right, var(--accent) ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
-            }}
-          />
+          <div className="relative min-w-0 flex-1">
+            <input
+              type="range"
+              min={0}
+              max={Math.max(1, duration || 1)}
+              step={1}
+              value={Math.min(displayTime, Math.max(1, duration || 1))}
+              disabled={duration <= 0}
+              onChange={(event) => setSeekPreview(Number(event.target.value))}
+              onPointerDown={(event) => updateSeekHover(event.clientX, event.currentTarget)}
+              onPointerMove={(event) => updateSeekHover(event.clientX, event.currentTarget)}
+              onPointerUp={commitSeekPreview}
+              onPointerLeave={() => setSeekHover(null)}
+              onPointerCancel={() => setSeekHover(null)}
+              onBlur={() => setSeekHover(null)}
+              onTouchEnd={commitSeekPreview}
+              onKeyUp={(event) => {
+                if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
+                  commitSeekPreview();
+                }
+              }}
+              aria-label="Seek"
+              className="player-range w-full"
+              style={{
+                background: `linear-gradient(to right, var(--accent) ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
+              }}
+            />
+            {seekHover && duration > 0 ? (
+              <div
+                role="tooltip"
+                className="pointer-events-none absolute bottom-[calc(100%+14px)] z-20 -translate-x-1/2 whitespace-nowrap rounded-lg border border-white/15 bg-black/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-white shadow-2xl backdrop-blur-md"
+                style={{ left: `${clamp(seekHover.pct * 100, 6, 94)}%` }}
+              >
+                {formatSeconds(seekHover.time)}
+                <span className="ml-1.5 text-[0.68rem] font-medium text-white/55">
+                  {Math.round(seekHover.pct * 100)}%
+                </span>
+              </div>
+            ) : null}
+          </div>
           <span className="w-12 shrink-0 text-xs font-medium tabular-nums text-white/70 sm:w-14 sm:text-sm">{formatSeconds(duration)}</span>
         </div>
 
@@ -1487,18 +1676,18 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
             </button>
             <button
               type="button"
-              onClick={() => seekBy(-10)}
-              aria-label="Back 10 seconds"
-              title="Back 10s (← · Shift −30s)"
+              onClick={() => seekBy(-skipSeconds)}
+              aria-label={`Back ${skipSeconds} seconds`}
+              title={`Back ${skipSeconds}s (← · Shift ← ${skipLongSeconds}s)`}
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/10 hover:text-white"
             >
               <RotateCcw className="h-5 w-5" />
             </button>
             <button
               type="button"
-              onClick={() => seekBy(10)}
-              aria-label="Forward 10 seconds"
-              title="Forward 10s (→ · Shift +30s)"
+              onClick={() => seekBy(skipSeconds)}
+              aria-label={`Forward ${skipSeconds} seconds`}
+              title={`Forward ${skipSeconds}s (→ · Shift → ${skipLongSeconds}s)`}
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/10 hover:text-white"
             >
               <RotateCw className="h-5 w-5" />
@@ -1609,7 +1798,7 @@ export default function WebPlayerPage({ session }: { session: WebPlayerSession }
         </div>
       </div>
 
-      <Toaster />
+      <Toaster placement="top-center" />
     </div>
   );
 }

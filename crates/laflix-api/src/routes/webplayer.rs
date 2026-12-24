@@ -6,6 +6,7 @@ use axum::{Json, Router};
 use laflix_core::PlayRequest;
 
 use crate::error::{ApiError, ApiResult};
+use crate::subtitle_sync::{SyncSubtitleRequest, SyncSubtitleResult};
 use crate::webplayer::{WebPlayerCommand, WebPlayerSession};
 use crate::AppState;
 
@@ -14,6 +15,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/webplayer/start", post(start))
         .route("/api/webplayer/state", get(state))
         .route("/api/webplayer/command", post(command))
+        .route("/api/webplayer/sync-subtitle", post(sync_subtitle))
         .route("/api/webplayer/hls/{session_id}/{epoch}/{file}", get(hls_file))
 }
 
@@ -32,6 +34,18 @@ async fn command(
 ) -> ApiResult<Json<Option<WebPlayerSession>>> {
     let session = state.webplayer.command(command).await.map_err(ApiError::from)?;
     Ok(Json(session))
+}
+
+async fn sync_subtitle(
+    State(state): State<AppState>,
+    Json(request): Json<SyncSubtitleRequest>,
+) -> ApiResult<Json<SyncSubtitleResult>> {
+    let result = state
+        .webplayer
+        .sync_subtitles(&request)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(result))
 }
 
 async fn hls_file(

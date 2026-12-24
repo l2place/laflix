@@ -27,7 +27,13 @@ const STATE_LABEL: Record<TorrentStatus['state'], string> = {
  * Torrent download HUD for torrent/magnet sessions: matches the active
  * session to a torrent by resolved stream URL (bridge URL) or info hash.
  */
-export function PlayerTorrentHud({ session }: { session: PlaybackSessionInfo }) {
+export function PlayerTorrentHud({
+  session,
+  visible = true,
+}: {
+  session: PlaybackSessionInfo;
+  visible?: boolean;
+}) {
   const torrentsQuery = useQuery({
     queryKey: ['player-torrents'],
     queryFn: api.player.torrents,
@@ -67,7 +73,11 @@ export function PlayerTorrentHud({ session }: { session: PlaybackSessionInfo }) 
   return (
     <aside
       aria-label="Torrent status"
-      className="glass-panel absolute left-3 top-[5.5rem] z-20 w-[min(280px,85vw)] rounded-xl px-3.5 py-3 text-xs shadow-lift sm:left-6 sm:top-[5.25rem]"
+      aria-hidden={!visible || undefined}
+      className={cn(
+        'glass-panel absolute left-3 top-[5.5rem] z-20 w-[min(280px,85vw)] rounded-xl px-3.5 py-3 text-xs shadow-lift transition-opacity duration-300 sm:left-6 sm:top-[5.25rem]',
+        visible ? 'opacity-100' : 'pointer-events-none opacity-0',
+      )}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-copy-secondary">

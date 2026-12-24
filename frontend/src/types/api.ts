@@ -581,6 +581,10 @@ export interface Settings {
     autoPlayNext: boolean;
     subtitleScale: number;
     completedThreshold: number;
+    /** Seconds skipped by ArrowLeft/ArrowRight and the skip buttons. */
+    skipSeconds?: number;
+    /** Seconds skipped by Shift+ArrowLeft/Shift+ArrowRight. */
+    skipLongSeconds?: number;
   };
   streaming: {
     autoSelectSource: boolean;
@@ -771,4 +775,17 @@ export interface ImportSummary {
 export interface SubtitleConvertResult {
   vtt: string;
   cues: number;
+}
+
+export interface SubtitleSyncResult {
+  /** Add to every cue time; positive shows subtitles later. */
+  offsetSeconds: number;
+  /** Normalised correlation peak (-1..1). */
+  confidence: number;
+  /** Lead over the best far-away alternative peak. */
+  margin: number;
+  /** Only apply offsetSeconds automatically when true. */
+  confident: boolean;
+  analyzedSeconds: number;
+  windowStartSeconds: number;
 }
