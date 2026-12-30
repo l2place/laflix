@@ -1,14 +1,14 @@
-//! Core domain types for LAFLIX.
-//!
-//! Everything that crosses a crate boundary — media metadata, add-on manifests,
-//! normalized stream candidates, library state, settings and player state — is
-//! defined here so the crates stay decoupled and the JSON contract with the
-//! frontend is generated from one place.
-
 pub mod config;
 pub mod error;
 pub mod models;
+pub mod profile;
+pub mod settings;
 
-pub use config::{AppPaths, CatalogRef, HomeConfig, HomeRowConfig, HomeRowSource};
+pub use config::AppPaths;
 pub use error::{LaflixError, Result};
-pub use models::*;
+pub use profile::{
+    clamp_playback_speed, parse_imported_profile, read_json_file, write_json_file, AppConfig,
+    ImportedProfile, LaflixBackup, LibraryConfig, BACKUP_FORMAT, BACKUP_VERSION,
+    MAX_PLAYBACK_SPEED, MAX_SUBTITLE_OFFSET_MS, MIN_PLAYBACK_SPEED, PLAYBACK_SPEED_PRESETS,
+};
+pub use settings::Settings;

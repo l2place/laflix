@@ -1,96 +1,100 @@
 # Contributing to LAFLIX
 
-Thanks for wanting to help. LAFLIX is a local-first Rust + React streaming shell, and it stays useful by staying honest, small and verifiable. Read this file, [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before opening a large change.
+Thanks for wanting to help. LAFLIX is a local-first, pure Rust native streaming shell; it stays useful by staying honest, small and verifiable. Read this file and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening a large change.
 
 ## Development setup
 
-Requirements: Rust stable 1.80+ (tested on 1.100.1), Node 20+ and npm. mpv is optional for building and tests, required for real playback.
+Requirements:
+
+- Rust stable (workspace tested on 1.101) with `rustfmt` and `clippy`.
+- FFmpeg + FFprobe at runtime for playback (optional for unit tests). Put them on `PATH` or point `LAFLIX_FFMPEG_PATH` / `LAFLIX_FFPROBE_PATH` at them.
+- No Node.js, npm or web toolchain is needed.
 
 ```bash
-# quick path
-./scripts/setup.ps1      # Windows PowerShell
-./scripts/setup.sh       # Linux / macOS
-
-# or manually
-npm --prefix frontend install
+cargo run -p laflix-app          # launch the native app
+cargo build --release -p laflix-app
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
 ```
 
-See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for per-OS details, running the standalone API with Vite, running the Tauri shell, data directories and logging.
+The first launch creates the data directory and shows onboarding. Click **Install Cinemeta** for catalog and metadata data.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `crates/laflix-core` | Shared models, `AppPaths`, settings, errors |
-| `crates/laflix-security` | Tokens, SSRF/URL policy, capped HTTP client, sealing, path confinement |
-| `crates/laflix-database` | SQLite via SQLx, migrations, library, cache, backup |
-| `crates/laflix-addons` | Stremio manifest/resource client, normalization, manager, registry |
-| `crates/laflix-metadata` | Catalog, meta, search and discover engine with caching |
-| `crates/laflix-subtitles` | SRT / WebVTT / ASS / SSA parsing and WebVTT conversion |
-| `crates/laflix-providers` | Add-on streams, Direct URL and Local Library providers |
-| `crates/laflix-resolver` | Dedupe, compatibility, scoring, recommendation |
-| `crates/laflix-torrent` | librqbit session and localhost range bridge |
-| `crates/laflix-player` | mpv discovery and JSON IPC engine |
-| `crates/laflix-api` | Local Axum API, player controller, `laflix-server` binary |
-| `apps/desktop/src-tauri` | Tauri 2 shell (`laflix-desktop`, binary `laflix`) |
-| `apps/android` | Android TV shell scaffold (source only) |
-| `frontend/` | React + TypeScript UI |
-| `docs/` | Architecture, API, playbooks, status |
-| `scripts/` | Setup, dev, build, test and audit scripts |
+| `crates/laflix-core` | Shared models, `AppPaths`, settings, `LaflixError` |
+| `crates/laflix-security` | SSRF-guarded HTTP client, stream URL validation, capped bodies |
+| `crates/laflix-database` | SQLite via SQLx: add-ons, settings, library, progress, history |
+| `crates/laflix-addons` | Stremio manifest/catalog/meta/stream client, curated registry |
+| `crates/laflix-player` | Native FFmpeg video/audio decode and cpal output |
+| `crates/laflix-app` | eframe/egui native interface, state, views, bundled fonts and icon |
+| `migrations/` | SQLite schema (`0001_init.sql`) |
+| `docs/assets/` | Logo lockup and native screenshots |
+
+There are no legacy web shells in the tree: the app is the single `laflix-app` binary plus the support crates listed above.
 
 ## Coding standards
 
 ### Rust
 
-- Rust 2021, workspace lints and dependencies from the root `Cargo.toml`. Do not add dependencies casually; justify new ones in the PR.
-- Errors are `laflix_core::LaflixError`; map foreign errors into the closest variant. Never `unwrap()` on network, database or user input.
-- All external HTTP goes through `laflix-security` (`build_http_client`, `fetch_limited_bytes`, `validate_url_resolved`) with a hard response cap. Never construct an unguarded client.
-- Bound every loop over outside data (file scans, JSON lists, redirects, search results). Fail closed on malformed input.
+- Rust 2021, workspace dependencies from the root `Cargo.toml`. Do not add dependencies casually; justify new ones in the PR.
+- Domain errors are `laflix_core::LaflixError`; map foreign errors into the closest variant. Do not `unwrap()` in app code on network, database or user input.
+- All add-on HTTP goes through `laflix_security::HttpClient` with a hard response cap. Never construct an unguarded client for add-on fetches.
+- Validate stream URLs with `laflix_security::validate_stream_url` before passing them to FFmpeg.
+- Bound every loop over outside data (redirects, catalogs, videos, streams, image fetches, search results). Fail closed on malformed input.
+- Keep network/state work in Tokio tasks; communicate with the UI over `AppMsg` and call `request_repaint`. The UI thread must not block on HTTP.
 - Comments explain *why* (constraints, invariants, failure modes), not *what*.
-- Tests live beside the code or in `crate/tests/`; network-dependent tests use loopback mock servers, never the public internet.
+- Tests live beside the code. Network-dependent live tests are marked `#[ignore]` and run explicitly; deterministic protocol tests use a loopback mock server with the local opt-in enabled.
 
-### TypeScript / React
+### UI
 
-- Strict TypeScript. API shapes live in `frontend/src/types/api.ts` and mirror the camelCase Serde output of `laflix-core`.
-- All API calls go through `frontend/src/lib/api.ts` (`apiRequest` handles bootstrap, bearer token, timeouts and `{ error: { code, message, status } }` parsing).
-- TanStack Query for server state, Zustand for UI state. Keep components accessible: labelled controls, focus states, keyboard operation, TV spatial navigation compatibility (`data-focusable`, modals with `data-modal-open`).
-- Tailwind utility classes with the existing tokens (`ink`, `brand`, `copy-*`); no new CSS framework.
+- Native egui only: no webview, no JS, no embedded browser.
+- Palette and typography come from `crates/laflix-app/src/theme.rs` (`PAGE`, `SURFACE`, `SURFACE_3`, `ACCENT`, `TEXT`, `MUTED`, `GREEN`, `ERROR`, Archivo Black headings, Inter body). Prefer existing theme helpers, vector icons and gradient meshes over ad-hoc styling.
+- Keep one concern per view function; collect actions during rendering and apply them after the borrow ends rather than mutating state inside closures.
+- Show honest errors and empty states; never present placeholder or blocked sources as playable.
 
 ### Cross-cutting
 
-- **No bundled content, no telemetry, no torrent uploads.** These are product invariants, not preferences.
-- **Do not overclaim.** Docs, UI copy and status tables must distinguish "verified live", "unit tested" and "not verified".
+- **No bundled content, no telemetry, no torrent uploads.** These are product invariants.
+- **Do not overclaim.** README and changelog must separate implemented features, tested behaviour and known limitations.
 - Every untrusted external payload is data only. Never execute add-on content.
 
 ## Tests and checks
 
-Run these before opening a PR (matching CI):
+Before opening a PR:
 
 ```bash
-npm --prefix frontend run typecheck
-npm --prefix frontend test
-npm --prefix frontend run build
-cargo test --workspace --exclude laflix-desktop --locked
-cargo check -p laflix-desktop      # requires frontend/dist from the build step above
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-Formatting: `cargo fmt --all -- --check` for Rust where practical; keep edits in touched files consistent with surrounding formatting. See [`docs/TESTING.md`](docs/TESTING.md) for the Playwright audit scripts (`frontend/scripts/ui-audit.mjs`, `frontend/scripts/e2e-flow.mjs`).
+Opt-in tests:
+
+```bash
+cargo test -p laflix-addons -- --ignored live_cinemeta --nocapture
+$env:LAFLIX_FFMPEG_PATH = "C:\path\to\ffmpeg.exe"
+cargo test -p laflix-player -- --ignored --nocapture
+```
+
+If a check cannot run on your machine (for example FFmpeg playback without an audio device), say so in the PR.
 
 ## Commit and PR process
 
-1. **Open an issue first** for anything larger than a bug fix or small improvement — especially new providers, add-on protocol changes, API routes or schema changes.
+1. **Open an issue first** for anything larger than a bug fix or small improvement — especially protocol changes, new dependencies, schema changes or new screens.
 2. **Branch** from `main`: `feat/…`, `fix/…`, `docs/…`, `chore/…`.
 3. **Commit messages** follow Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`). Keep each commit buildable.
-4. **One concern per PR.** Include: what changed and why, how it was tested, screenshots for UI changes, and any new limitations. Use the PR template.
-5. **Schema or API contract changes** must update `migrations/`, `crates/laflix-core`, `frontend/src/types/api.ts`, `docs/API.md` and `docs/INTERNAL_CONTRACTS.md` in the same PR.
-6. **Rust and frontend checks must pass.** If a check cannot run on your machine (for example the Tauri build without system WebKit libraries), say so in the PR.
-7. **CI** runs frontend typecheck/tests/build, Rust tests on Linux/macOS/Windows, and a desktop `cargo check` on Linux.
+4. **One concern per PR.** Include what changed and why, how it was tested, screenshots for UI changes, and any new limitations.
+5. **Schema changes** update `migrations/` and `crates/laflix-database` in the same PR.
+6. If you change a shipped feature, update `README.md` and `CHANGELOG.md` in the same PR.
 
 ## Scope notes
 
 - **Out of scope:** bundling or linking to copyrighted media, scraping paywalled services, adding torrent upload/seeding, adding telemetry or remote config, bypassing DRM, and anything that makes LAFLIX depend on a central service operated by the project.
-- **In scope:** protocol compatibility improvements, new provider adapters, subtitle handling, accessibility/TV improvements, performance and test coverage.
-- The add-on store registry only lists entries whose manifests were fetched live. Do not hard-code unverified listings.
+- **In scope:** Stremio protocol compatibility, native player improvements, subtitle support, torrent streaming engine, provider adapters, accessibility/TV navigation, performance and test coverage.
+- The curated registry should only list entries whose manifests are fetched and validated live.
 - The single hard content rule is no sexual content involving minors.
 
 ## Security
