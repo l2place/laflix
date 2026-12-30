@@ -4,10 +4,12 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes (current release) |
-| < 0.1.0 | No |
+| 0.8.x | Yes (current release) |
+| 0.7.x | No |
+| 0.6.x | No |
+| < 0.6.0 | No |
 
-LAFLIX is pre-1.0. Security fixes land on `main` and in the next 0.1.x patch release.
+LAFLIX is pre-1.0. Security fixes land on `main` and in the next 0.8.x patch release.
 
 ## Reporting a vulnerability
 
@@ -21,7 +23,7 @@ That report stays private between you and the maintainer until a fix and advisor
 
 Please include:
 
-- a description of the issue and the component (crate, route, frontend page, build script),
+- a description of the issue and the component (crate, screen, add-on fetch path, player command, build script),
 - reproduction steps or a proof-of-concept,
 - affected version or commit,
 - the impact you believe it has,
@@ -36,39 +38,42 @@ Do not include real third-party secrets, personal data or malicious payloads bey
 - Coordinated disclosure: we will agree on a timeline with you before any public write-up. Credit is given unless you prefer otherwise.
 - Please give us a reasonable window to ship a fix before publishing details.
 
-## Threat model & controls
+## Threat model & controls (0.8.0 native build)
 
-LAFLIX runs as a local desktop application. It is not a multi-user server and does not expose a network listener beyond loopback. The controls below are implemented in the current codebase; see [`docs/SECURITY.md`](docs/SECURITY.md) for the detailed model and exact constants.
+LAFLIX 0.8.0 is a single local desktop process (eframe/egui + wgpu). It does not open an HTTP server, so there is no loopback API, bearer token or CORS surface to protect.
 
 ### In scope
 
 | Threat | Control |
 | --- | --- |
-| Other local processes or browser pages reaching the API | API binds `127.0.0.1` only; every route except `GET /api/health` requires `Authorization: Bearer <token>` with a per-run token (64 hex chars from `ring::SystemRandom`), compared in constant time. CORS restricts browser origins to Vite dev/preview and Tauri origins. Token files written by the standalone dev server are `0600` on Unix. |
-| Malicious add-on redirecting requests to internal services (SSRF) | URL validation requires http/https, rejects embedded credentials and port 0, and blocks loopback, RFC 1918, link-local, CGNAT, multicast, reserved and IPv6 local ranges — including after DNS resolution. Redirects are re-validated per hop (max 5) and HTTPS→HTTP downgrades are rejected. Local-network targets require the explicit **Allow local-network add-ons** setting (read at startup). |
-| Huge or hostile add-on responses exhausting memory | Every response is read through a hard byte cap: manifest 512 KiB, catalog/meta/streams 16 MiB, subtitles 4 MiB, addon_catalog 2 MiB, subtitle download 4–8 MiB. Array lengths are clamped (catalogs 500 items/page, 5000 videos, 200 streams, 2000 subtitle refs, 60 registry entries). |
-| Add-on code execution | Add-ons are data-only: only JSON is fetched, parsed defensively and normalized. Nothing from an add-on is executed. |
-| Path traversal or dangerous file names | `ensure_within_root` rejects absolute paths, `..`, and symlink escapes; `sanitize_filename` strips separators/control/reserved characters and neutralises Windows device names. |
-| Torrent upload/privacy leaks | Uploads are disabled at compile time (`librqbit` feature `disable-upload`) and in session options; the settings validator forces the upload cap to 0. DHT is enabled for metadata/peer discovery; no UPnP/NAT-PMP is configured. |
-| Torrent stream URL guessing | The localhost range bridge serves only `GET`/`HEAD` on `/stream/{id}/{token}` with a random 128-bit per-torrent token compared in constant time. |
-| Secrets at rest | DirectUrl provider HTTP header values are sealed with AES-256-GCM (`ring::aead`, random nonces) before SQLite persistence using a 32-byte key file created on first start (`<data>/secret.key`, `0600` on Unix). Values are decrypted only for the authenticated local API, provider validation, stream resolution and mpv header forwarding. Add-on `config`, settings and non-header provider fields are still plain JSON — keep the data directory private with OS file permissions and do not store unrelated credentials there. |
-| Malicious stream targets | Playback URLs are validated before being handed to mpv. Direct/local source probing is conservative: remote sources are never labelled "available" without evidence, and external targets are never recommended. |
-| Dependency and release integrity | CI runs tests on Linux, macOS and Windows with a committed `Cargo.lock`; Dependabot watches Cargo, npm and GitHub Actions. |
+| Malicious add-on pointing requests at internal services (SSRF) | `laflix-security::HttpClient` accepts only `http`/`https`, resolves DNS before connecting, rejects loopback, RFC 1918, link-local, CGNAT, multicast, benchmarking, documentation, unspecified and reserved IPv4/IPv6 ranges (including IPv4-mapped IPv6), and pins the connection to the checked addresses. Redirects are followed manually (max 5), re-validated on every hop, and HTTPS→HTTP downgrades are refused. Proxy environment variables are ignored. Local-network targets require the explicit **Allow local-network add-ons** setting, read at startup. |
+| Huge or hostile add-on/image responses exhausting memory | Every response is streamed under a hard cap: manifest 512 KiB, catalog/meta 4 MiB, streams 2 MiB, images 12 MiB. Advertised Content-Length is pre-checked and streamed bytes are counted. Arrays are clamped: catalogs 200, catalog items 200, videos 2 000, streams 200. |
+| Subtitle track URLs | Subtitle tracks are fetched through `laflix-security` after `validate_stream_url`; files are capped at 4 MiB and only SRT/WebVTT text is parsed (no HTML/script execution). Auto sync runs FFmpeg with a fixed `silencedetect` argument vector and a 45 s timeout. |
+| Stream URL tricks | Stream URLs from add-ons are validated with `validate_stream_url` before FFmpeg can launch: http/https only, no embedded credentials, no port 0, and public-address resolution unless local-network add-ons are enabled. Blocked sources stay visible with no Play action. |
+| Add-on code execution | Add-ons are data-only. Only JSON is fetched and parsed; nothing from an add-on is executed. |
+| Unbounded local state | SQLite queries are scoped to the local profile; UI lists and search/stream results are truncated; redirects, catalog items, videos and streams are capped. |
+| Telemetry or hidden network calls | None. The app contacts only configured add-on hosts, image hosts referenced by their metadata, and stream URLs you choose to play. |
+| Autoplay from untrusted launch flags | None; FFmpeg is spawned with fixed argument vectors, never a shell, and with `-nostdin`. |
+
+### Known limitations
+
+- **FFmpeg follow-up requests are not pinned or re-validated.** The start URL is checked once in `laflix-security`, but FFmpeg resolves it independently and may follow redirects or fetch HLS/DASH segment URLs that point at other hosts. Full egress control would require a local pinned proxy or OS firewall rules; treat add-ons you install as trusted software input.
+- **Local data is plaintext.** The SQLite database (`laflix.db`) and cached images are stored unencrypted under the user profile; OS account permissions are the boundary. The current release stores no provider credentials or secrets.
+- **Torrents are not enabled.** No torrent client, DHT, upload or range bridge exists in 0.8.0.
+- **Add-on registry is not a reputation system.** Curated entries are fetched live, but installing a custom add-on is your choice; its metadata and stream URLs are untrusted input.
+- **Dependencies and OS.** Third-party add-ons, stream hosts, FFmpeg itself, graphics/audio drivers and the operating system are out of scope.
 
 ### Trust boundaries
 
-- **Trusted:** the local user, the installed LAFLIX binaries, the user's mpv installation, the local data directory.
-- **Untrusted:** every add-on response (manifest, catalog, meta, streams, subtitles, addon_catalog), every remote stream URL, torrent metadata, subtitle files, backup files imported by the user.
+- **Trusted:** the local user, the LAFLIX binary, the user's FFmpeg installation, the local data directory.
+- **Untrusted:** every add-on response (manifest, catalog, meta, streams), every remote stream URL and redirect target, every image URL from metadata, the FFmpeg process output received by the player.
 
 ### Out of scope
 
 - Vulnerabilities that require an already-compromised local account or physical access to an unlocked machine.
-- Malicious add-ons being *installed* by the user and then serving bad metadata or bad stream links (the sandbox makes them data-only; it cannot judge their content). The registry only verifies that a manifest is reachable; it is not a curation or reputation system.
-- Denial of service against your own machine through settings you control (e.g. a very large Local Library folder or unlimited torrent download).
-- The security of third-party add-ons, stream hosts, trackers, mpv itself, or the operating system.
+- Malicious add-ons being installed by the user and serving bad metadata or stream links (the app treats them as data only; the registry does not judge content).
+- Denial of service against your own machine through settings you control.
 - Content legality or licensing of sources the user configures.
-- Torrent upload/seeding: not implemented by design.
-- The Android TV shell under `apps/android/` until it is compiled and shipped; it is currently a source scaffold.
 
 ## Safe harbour
 

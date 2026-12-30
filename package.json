@@ -1,20 +1,19 @@
 {
   "name": "laflix",
   "private": true,
-  "version": "0.5.0",
-  "description": "LAFLIX ? open-source cinematic streaming shell (Rust core + React UI + Tauri 2 desktop shell).",
+  "version": "0.9.0",
+  "description": "LAFLIX — open-source local-first cinematic streaming shell, pure Rust native desktop app.",
   "license": "MIT",
   "scripts": {
-    "dev:api": "cargo run -p laflix-api --bin laflix-server",
-    "dev:web": "npm --prefix frontend run dev",
-    "build:web": "npm --prefix frontend run build",
-    "build:desktop": "npm --prefix frontend run build && cargo build --release -p laflix-desktop",
-    "test:rust": "cargo test --workspace --exclude laflix-desktop",
-    "test:web": "npm --prefix frontend test",
-    "typecheck:web": "npm --prefix frontend run typecheck",
-    "e2e:audit": "cd frontend && node scripts/ui-audit.mjs",
-    "e2e:flow": "cd frontend && node scripts/e2e-flow.mjs",
-    "e2e:ui": "cd frontend && node scripts/e2e-ui.mjs",
-    "e2e:webplayer": "cd frontend && node scripts/e2e-webplayer.mjs"
+    "dev": "cargo run -p laflix-app",
+    "build": "cargo build --release -p laflix-app",
+    "install:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1",
+    "uninstall:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-windows.ps1",
+    "check": "cargo check --workspace",
+    "test": "cargo test --workspace",
+    "lint": "cargo clippy --workspace --all-targets -- -D warnings",
+    "fmt": "cargo fmt --all -- --check",
+    "test:addons-live": "cargo test -p laflix-addons -- --ignored live_cinemeta --nocapture",
+    "test:player": "cargo test -p laflix-player -- --ignored --nocapture"
   }
 }

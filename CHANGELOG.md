@@ -5,12 +5,98 @@ All notable changes to LAFLIX are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-30
+
+### Added
+
+- **Categories page.** New top-level **Categories** view that exposes every option catalog add-ons publish, in LAFLIX styling: content-type pills (All / Movies / Series / any other add-on type), catalog picker cards for every supported catalog across enabled add-ons, genre/year chips parsed from each catalog's `genre` extra (wrapping chips, horizontal strip for long year lists), in-catalog search through the `search` extra with debounced server requests (local title/genre filtering for catalogs with no search extra), sort chips (Featured / Top rated / Newest / A–Z), and **Load more** pagination through the `skip` extra with title count, loading spinner, end-of-catalog notice and retry. Stale responses are discarded by request id, duplicate IDs are de-duplicated, and posters prefetch up to 96 titles as results arrive.
+- **Collapsible Categories filters.** The filter area is now a single rounded panel with three disclosure sections — Catalog, Genre/Year and Sort — each with an animated chevron and a right-aligned summary of its current value. A **Filters** toggle button beside the type pills hides or shows the whole panel (red count badge for active genre/sort filters, `Clear` beside it when anything including search is active), and the results meta line echoes the active genre and sort so context stays visible while the panel is hidden. Search now spans the full content width above the toolbar, matching the Search page.
+- **Catalog extras parsing.** `CatalogOption` now carries genres/options, `genre` required flag, `search`/`skip` support and a `supported` flag; catalogs with unsatisfiable required extras (e.g. `lastVideosIds`) are skipped from Home/Discover/Categories instead of showing error rows.
+- **Search type chips.** All / Movies / Series / Other filter applied to fan-out search results.
+- **Source filters & sorting.** Details → Sources gains filter chips (All / Playable / Torrent / External) and sort chips (Default / Seeders / Size / Quality, tie-broken by seeders).
+- **Library Continue tab.** Continue (in-progress items from the progress table) returns as the first My List tab with its own count and empty state.
+
+### Changed
+
+- **Centred window at launch.** The app now opens dead-centre in the primary monitor's work area on every launch. eframe's `centered` option places the client area, leaving the frame slightly low/right; a Win32 pass on the created HWND measures the real outer window rect (title bar + borders) and centres it against `SPI_GETWORKAREA` without resizing or stealing focus.
+- Workspace version bumped to 0.9.0.
+- Removed unused player `fit_mode` / `help_open` state left over from planning.
+
+## [0.8.0] - 2026-12-27
+
+### Added
+
+- **Community Add-on browser.** Fetches `https://api.strem.io/addonscollection.json` through the SSRF-guarded client, parses and clamps ~130 add-on manifests, and exposes search, resource filters (All / Catalogs / Streams / Subtitles), paged logo cards and one-click install. Installed rows were rebuilt with dynamic heights, wrapped descriptions, clipped metadata and non-overlapping actions.
+- **Subtitle support.** `laflix-addons::fetch_subtitles` / `download_subtitle`, a native SRT/WebVTT parser in `laflix-player`, CC track menu in the player, on-video cue rendering, sync controls (`±0.1 s`, `±0.5 s`, `[` / `]`), persisted subtitle offset, and a best-effort **Auto sync** heuristic (FFmpeg `silencedetect` speech onsets correlated against cue starts).
+- **Playback speed up to 100×.** Speed presets 0.25×–100× via top-bar picker or `,` / `.`; `atempo` filter chain with pitch preservation, `setpts` video resampling, FFmpeg `-progress` clock and pacing fixes so audio/video stay together at any speed. Preferred speed is saved.
+- **Seeders / speed mini-window.** Parses Torrentio-style `👤 N`, `💾 size`, `⚙ tracker` metadata (plus `behaviorHints.videoSize` and `Seeders:` spellings), shows badges on source rows, and adds a `Stats` playback control: hovering previews the mini-window; tapping pins it for exactly five seconds. Displays source, seeders, size, measured speed (Mb/s + realtime rate), video format, position and subtitle state.
+- **Watched library + autoplay next episode.** New `watched_items` table and Library **Watched** tab, mark watched/unwatched from Details, automatic marking on playback end (clearing resume points for manual marks), and an ended overlay with 5-second countdown that finds a stream for the next episode and starts it when *Autoplay next episode* is on.
+- **Config & library files.** `AppConfig` writes `%APPDATA%\LAFLIX\config.json` (settings, playback speed, subtitle offset); `LibraryConfig` writes `library.json` (watchlist, favorites, watched, progress, history, add-ons) atomically on every change. Startup hydrates and merges missing entries back into SQLite.
+- **Backup export / import + fresh reset.** Settings → **Backup & reset** adds native file-dialog Export (single `laflix-backup-*.json` with format/version/config/library) and Import (accepts combined backup, `config.json` or `library.json` via `parse_imported_profile`), applying it transactionally through `Database::replace_profile`. **Reset everything** uses a two-step red confirmation, runs `Database::reset_all`, rewrites fresh JSON files and returns to onboarding. Onboarding gains a **Restore backup** button for one-click recovery.
+- **UI design pass (ui-ux-pro-max).** Raised low-contrast grays and `theme::DIM` to ≥4.5:1 on dark surfaces, added vector Download / Upload / Reset icons, added a distinct red `danger_button` hierarchy for destructive actions, expanded the reset confirmation into a scoped red panel with a clear recovery explanation, and kept spacing on the 8px rhythm.
+- **Series resume** selects the last watched episode when opening details from progress; Continue Watching saves progress every five seconds plus on close.
+
+### Fixed
+
+- **Faster thumbnails.** Added a raw-RGBA disk cache for decoded posters/backdrops under the cache directory (`LFX1` header, corrupt files rejected, startup prune to 512 MB); cache hits bypass the network semaphore. Image concurrency raised 8 → 16, poster decode size trimmed 600 → 480 px and backdrops 1600 → 1440 px, catalog responses prefetch their first 24 posters immediately, and home prefetch now follows display order (hero, Continue Watching, then catalog rows) instead of unordered HashMap iteration.
+- **Hover preview pop-out.** The preview now stays open while moving the pointer from the card to its buttons via a convex-hull corridor between the card and panel plus a 0.5 s exit grace timer. Pointer containment in the preview/corridor takes priority over hover signals emitted by cards underneath the floating preview, so the popup no longer collapses and aims at another card when reaching for its Play button. Play from the preview opens Details with sources loaded; More info opens Details.
+- **Search appearance.** Standard page header, aligned full-width field, posters fetched for the whole result set, title-based fallback cards, and no floating hover overlay on grid pages (Search, Discover, My List).
+- Add-ons installed row text no longer collides with the types/URL metadata line.
+- Stats window never stays permanently visible and hides while player menus are open.
+
+### Changed
+
+- `NativePlayer` dropped `-re` pacing in favour of paced raw frame/audio readers, progress-file-driven position, probe now reads both duration and bitrate, and `set_speed` restarts the decoder at the current position.
+- Audio starts only after the first video frame lands, reducing initial lip-sync drift.
+- Workspace version bumped to 0.8.0.
+
+## [0.7.0] - 2026-12-27
+
+### Changed
+
+- **Netflix-style native UI.** Replaced the first plain egui dashboard with a full cinematic interface rendered entirely in Rust via eframe/egui 0.38 + wgpu: dark palette (`#141414` page, `#181818` surfaces, `#E50914` signal red), Archivo Black display type, Inter body type, custom-drawn folded-L logo mark and vector icon set.
+- **Motion system.** Per-vertex gradient mesh shading for hero scrims, crossfading billboard hero with Ken Burns drift and animated position dots, staggered row entrance, smooth carousel arrow scrolling, hover-expand preview cards (delay, growth, layer transform, fade), animated modal entrance, animated buttons/switches/sliders/seek bar.
+- **In-window native player UI.** Full-window FFmpeg/cpal playback view with auto-hiding controls, gradient scrims, custom seek bar with hover time bubble, skip buttons, volume slider/mute, fullscreen toggle, keyboard shortcuts, preparing/error/ended overlays and saved progress/resume.
+- **Details modal** rewritten as a glass-backdrop dialog with pinned close button, metadata chips, action buttons, season/episode picker, live source list and blocked/external source states.
+- **All screens reworked:** onboarding, Home (billboard hero, hover previews, Continue Watching, catalog carousels), Discover (catalog picker + poster grid), Search (debounced, generation-guarded), Library (watchlist/favorites/history tabs), Add-ons (curated registry cards, URL install, enable/disable/remove) and Settings (skip intervals, autoplay, local add-ons, storage, clear history).
+- **Workspace cleanup.** Removed the abandoned web/Tauri/React/HLS experiment completely; the workspace builds one native binary. Dead code, deprecated egui APIs and all compiler/clippy warnings cleared; `cargo clippy --workspace --all-targets -- -D warnings` is clean.
+
+### Added
+
+- Aspect-correct cover-fit textures with cached guard, async image fetching through the SSRF-guarded client, and bounded decode (12 MiB, thumbnail to display size).
+- Keyboard shortcuts in the native player (`Space`, arrows, `M`, `F`, `Esc`).
+- Debug-only `LAFLIX_DEV_PAGE` / `LAFLIX_DEV_OPEN` / `LAFLIX_DEV_PLAY` / `LAFLIX_DEV_SEARCH` hooks for deterministic UI smoke tests.
+- New native screenshots under `docs/assets/screenshots/`.
+- **Native Windows app registration.** `crates/laflix-app/build.rs` embeds the LAFLIX icon and version resource (`ProductName`, `FileDescription`, `ProductVersion`, `FileVersion`) into `laflix.exe` via `winresource`. The app sets `SetCurrentProcessExplicitAppUserModelID("LAFLIX.Desktop")` at startup. `scripts/install-windows.ps1` installs per-user to `%LOCALAPPDATA%\Programs\LAFLIX`, adds a Start Menu shortcut tagged with the same AppUserModelID, registers App Paths and an uninstall entry, and turns `Start_TrackProgs` back on if it was disabled; `scripts/uninstall-windows.ps1` removes the registration while keeping library data.
+
+## [0.6.0] - 2026-12-26
+
+### Changed
+
+- **Pure Rust native rewrite.** Removed the Tauri 2 shell, React/Vite frontend, hls.js, Node toolchain and loopback Axum API from the build. The app is now one native Rust binary (`cargo build --release -p laflix-app` -> `laflix.exe`) rendered with eframe/egui 0.38 on wgpu.
+- Playback is handled in-process by `laflix-player`: FFmpeg child processes decode video to raw RGBA frames (1280x720, 30 fps) and audio to PCM; frames are uploaded to an egui texture and audio is played through cpal. Pause/resume and seeking restart the decoder at the current timestamp.
+- Rebuilt workspace: `laflix-core`, `laflix-security`, `laflix-database` (SQLite), `laflix-addons` (Stremio protocol), `laflix-player` and `laflix-app`.
+- New logo lockup and icon set: vector mark (`crates/laflix-app/assets/logo-mark.svg`), README SVG (`docs/assets/laflix-logo.svg`), cropped raster lockup (`docs/assets/laflix-lockup.png`), window icon (`crates/laflix-app/assets/icon.png`, `icon.ico`).
+
+### Added
+
+- Native screens: onboarding, Home with featured hero and catalog rows, Discover, debounced Search, Details with season/episode picker and source list, Library (watchlist, favorites, history), Add-ons (registry + install by URL + enable/disable/remove), Settings, and the native player view.
+- SSRF-guarded HTTP client with DNS resolution checks, pinned addresses, capped bodies, redirect revalidation and HTTPS downgrade refusal.
+- SQLite storage for add-ons, settings, library items, watch progress and history, with automatic schema creation.
+- Embedded Archivo Black and Inter fonts.
+- Unit tests for URL normalisation, manifest parsing, mock add-on protocol round-trips, SSRF IP classification and database round-trips; opt-in live Cinemeta and FFmpeg playback tests.
+
+### Known limitations
+
+- Torrent info-hash streams are listed but not playable yet; Torrentio is not in the curated registry.
+- Subtitle resources are not consumed or overlaid yet.
+- Direct URL / Local Library providers, add-on configuration fields, TV mode, backup export/import and installers are future work.
+
 ## [Unreleased]
 
 ### Added
 
-- Repository infrastructure: README, docs set (`docs/ARCHITECTURE.md`, `API.md`, `ADDONS.md`, `PROVIDERS.md`, `PLAYBACK.md`, `SECURITY.md`, `DEVELOPMENT.md`, `TESTING.md`, `ANDROID_TV.md`, `IMPLEMENTATION_STATUS.md`, `ROADMAP.md`), setup/dev/build/test scripts, GitHub Actions CI, issue and PR templates, Dependabot configuration.
-- Android TV shell source scaffold under `apps/android/` (Kotlin + WebViewAssetLoader + `LaflixAndroid` JS bridge). Not compiled or tested yet.
+- Repository infrastructure: README, security policy, contributing guide, code of conduct and license.
 
 ## [0.5.0] - 2026-12-24
 
