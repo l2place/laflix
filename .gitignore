@@ -8,3 +8,7 @@ crates/laflix-player/tests/tmp/
 
 .laflix-dev/
 *.log
+
+web/node_modules/
+web/dist/
+web/.vite/
