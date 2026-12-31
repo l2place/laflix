@@ -579,6 +579,68 @@ pub fn title_case_id(id: &str) -> String {
     out
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TorrentState {
+    FetchingMetadata,
+    Downloading,
+    Completed,
+    Stopped,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentFileInfo {
+    pub index: usize,
+    pub name: String,
+    pub length: u64,
+    pub is_media: bool,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentStatus {
+    pub id: String,
+    pub info_hash: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub state: TorrentState,
+    #[serde(default)]
+    pub files: Vec<TorrentFileInfo>,
+    #[serde(default)]
+    pub selected_file: Option<TorrentFileInfo>,
+    pub total_bytes: u64,
+    pub downloaded_bytes: u64,
+    pub progress: f32,
+    pub download_speed_bps: u64,
+    pub upload_speed_bps: u64,
+    #[serde(default)]
+    pub peers: Option<u32>,
+    #[serde(default)]
+    pub stream_url: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentStreamRequest {
+    pub magnet: Option<String>,
+    pub info_hash: Option<String>,
+    pub file_index: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentOptions {
+    pub max_download_kbps: Option<u32>,
+    pub max_upload_kbps: u32,
+    pub listen_port: Option<u16>,
+    pub piece_deadline_ms: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

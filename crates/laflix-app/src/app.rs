@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use eframe::egui::{self, ColorImage, Context, Pos2, Rect, TextureHandle, TextureOptions};
 use laflix_core::models::{
-    InstalledAddon, LibraryEntry, MetaDetail, MetaPreview, ProgressEntry, Stream, Subtitle, Video,
+    InstalledAddon, LibraryEntry, MetaDetail, MetaPreview, ProgressEntry, Stream, Subtitle,
+    TorrentOptions, TorrentStreamRequest, Video,
 };
 use laflix_core::{
     clamp_playback_speed, parse_imported_profile, read_json_file, write_json_file, AppConfig,
@@ -17,6 +18,7 @@ use laflix_core::{
 use laflix_database::Database;
 use laflix_player::{NativePlayer, PlaybackState, SubtitleCue};
 use laflix_security::HttpClient;
+use laflix_torrent::TorrentEngine;
 use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
 
@@ -277,6 +279,13 @@ impl CategorySort {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CategoryMenu {
+    Catalog,
+    Genre,
+    Sort,
+}
+
 #[derive(Debug)]
 pub struct CategoryState {
     pub catalog: Option<String>,
@@ -294,9 +303,8 @@ pub struct CategoryState {
     pub request_id: u64,
     /// Master switch for the filter panel (Catalog / Genre / Sort).
     pub filters_hidden: bool,
-    pub catalog_open: bool,
-    pub genre_open: bool,
-    pub sort_open: bool,
+    /// Dropdown currently expanded in the filter panel.
+    pub open_menu: Option<CategoryMenu>,
 }
 
 impl Default for CategoryState {
@@ -316,9 +324,7 @@ impl Default for CategoryState {
             next_skip: 0,
             request_id: 0,
             filters_hidden: false,
-            catalog_open: true,
-            genre_open: true,
-            sort_open: true,
+            open_menu: None,
         }
     }
 }
@@ -370,6 +376,7 @@ pub struct DetailsState {
     pub scroll_to_sources: bool,
     pub stream_filter: StreamFilter,
     pub stream_sort: StreamSort,
+    pub stream_show_all: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -463,6 +470,49 @@ pub struct PlaybackTarget {
     pub series_id: Option<String>,
     pub series_name: Option<String>,
     pub episode_id: Option<String>,
+    /// Set for torrent-only sources (Torrentio infoHash); `url` stays empty
+    /// until the torrent engine resolves a localhost bridge URL.
+    pub torrent_hash: Option<String>,
+    pub torrent_file_index: Option<u32>,
+}
+
+/// Lazily-created BitTorrent streaming engine (DHT/tracker metadata, sequential
+/// piece priority, localhost range bridge). Shared across playback tasks.
+pub struct TorrentRuntime {
+    download_dir: PathBuf,
+    engine: tokio::sync::Mutex<Option<Arc<TorrentEngine>>>,
+}
+
+impl TorrentRuntime {
+    fn new(download_dir: PathBuf) -> Self {
+        Self {
+            download_dir,
+            engine: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    async fn engine(&self) -> std::result::Result<Arc<TorrentEngine>, String> {
+        let mut guard = self.engine.lock().await;
+        if let Some(engine) = guard.as_ref() {
+            return Ok(engine.clone());
+        }
+        let engine = TorrentEngine::new(self.download_dir.clone())
+            .await
+            .map_err(|err| err.to_string())?;
+        let engine = Arc::new(engine);
+        *guard = Some(engine.clone());
+        Ok(engine)
+    }
+
+    async fn current(&self) -> Option<Arc<TorrentEngine>> {
+        self.engine.lock().await.clone()
+    }
+}
+
+pub struct TorrentPending {
+    pub request_id: u64,
+    pub title: String,
+    pub target: PlaybackTarget,
 }
 
 pub enum AppMsg {
@@ -520,6 +570,14 @@ pub enum AppMsg {
         media_type: String,
         media_id: String,
         result: Result<PlaybackTarget, String>,
+    },
+    TorrentReady {
+        request_id: u64,
+        url: String,
+    },
+    TorrentFailed {
+        request_id: u64,
+        error: String,
     },
 }
 
@@ -579,9 +637,19 @@ pub struct LaflixApp {
     pub categories_type: String,
 
     pub search: SearchState,
+    /// Expanding search bar in the top nav (between My List and Add-ons).
+    pub nav_search_open: bool,
+    pub nav_search_focus: bool,
 
     pub metas: HashMap<String, LoadState<MetaDetail>>,
     pub details: Option<DetailsState>,
+    /// Monotonic counter for details modal layer ids. Reusing ids lets egui's
+    /// area z-order from a previous open (e.g. backdrop raised to top by an
+    /// outside click) persist into the next open and draw the backdrop over
+    /// the panel, dimming the whole modal.
+    details_nonce: u64,
+    /// Native window handle, used by the custom borderless-window controls.
+    pub(crate) window_hwnd: isize,
 
     pub hover_seed: Option<HoverSeed>,
     pub hover_panel: Option<HoverPanel>,
@@ -591,6 +659,10 @@ pub struct LaflixApp {
     pub scroll_offset: f32,
 
     pub player: Option<PlayerSession>,
+    pub torrent_runtime: Arc<TorrentRuntime>,
+    pub torrent_pending: Option<TorrentPending>,
+    torrent_seq: u64,
+    active_torrent_hash: Option<String>,
 
     pub textures: HashMap<String, TextureHandle>,
     pub image_requested: HashSet<String>,
@@ -670,6 +742,7 @@ impl LaflixApp {
             .collect();
 
         let (tx, rx) = mpsc::channel();
+        let torrent_runtime = Arc::new(TorrentRuntime::new(paths.downloads_dir.join("torrents")));
         let mut app = Self {
             rt,
             paths,
@@ -719,8 +792,12 @@ impl LaflixApp {
             categories: CategoryState::default(),
             categories_type: "all".into(),
             search: SearchState::default(),
+            nav_search_open: false,
+            nav_search_focus: false,
             metas: HashMap::new(),
             details: None,
+            details_nonce: 0,
+            window_hwnd: crate::window_hwnd(cc),
             hover_seed: None,
             hover_panel: None,
             hover_panel_rect: None,
@@ -728,6 +805,10 @@ impl LaflixApp {
             frame_hover_signal: None,
             scroll_offset: 0.0,
             player: None,
+            torrent_runtime,
+            torrent_pending: None,
+            torrent_seq: 0,
+            active_torrent_hash: None,
             textures: HashMap::new(),
             image_requested: HashSet::new(),
             image_failed: HashSet::new(),
@@ -1326,6 +1407,7 @@ impl LaflixApp {
     }
 
     pub(crate) fn reset_category_feed(&mut self) {
+        self.categories.open_menu = None;
         self.categories.request_id = self.categories.request_id.wrapping_add(1);
         self.categories.items.clear();
         self.categories.loading = false;
@@ -1570,11 +1652,13 @@ impl LaflixApp {
         let key = meta_key(&item.media_type, &item.id);
         let preview = item.clone();
         let now = Self::now(ctx);
+        self.details_nonce = self.details_nonce.wrapping_add(1);
+        let nonce = self.details_nonce;
         self.details = Some(DetailsState {
             media_type: item.media_type.clone(),
             id: item.id.clone(),
             preview: item.clone(),
-            nonce: self.details.as_ref().map(|d| d.nonce + 1).unwrap_or(1),
+            nonce,
             season: None,
             episode_id: None,
             streams_open: auto_sources,
@@ -1583,6 +1667,7 @@ impl LaflixApp {
             scroll_to_sources: auto_sources,
             stream_filter: StreamFilter::All,
             stream_sort: StreamSort::Default,
+            stream_show_all: false,
         });
         self.ensure_meta(ctx, &item.media_type, &item.id);
         if let Some(url) = &preview.background {
@@ -1656,9 +1741,8 @@ impl LaflixApp {
         let Some(details) = self.details.as_ref() else {
             return;
         };
-        if !details.streams_open {
-            return;
-        }
+        // Streams are prefetched as soon as Details opens (and whenever the
+        // selected episode changes) so pressing Play finds them already loaded.
         let Some(target) = self.details_target_id() else {
             return;
         };
@@ -1967,14 +2051,27 @@ impl LaflixApp {
 
     // ---- search ---------------------------------------------------------
 
+    /// Clears the search bar and its result feed (used whenever the top-bar
+    /// search collapses or the user leaves the Search page).
+    pub fn reset_search(&mut self) {
+        self.search.query.clear();
+        self.search.dirty = false;
+        self.search.loading = false;
+        self.search.results.clear();
+        self.search.errors = 0;
+        self.search.generation = self.search.generation.wrapping_add(1);
+    }
+
     pub fn trigger_search(&mut self, ctx: &Context, query: String) {
         let trimmed = query.trim().to_string();
         if !trimmed.is_empty() {
-            self.prefs
-                .recent_searches
-                .retain(|existing| !existing.eq_ignore_ascii_case(&trimmed));
+            let lower = trimmed.to_lowercase();
+            self.prefs.recent_searches.retain(|existing| {
+                let existing_lower = existing.to_lowercase();
+                existing_lower != lower && !lower.starts_with(&existing_lower)
+            });
             self.prefs.recent_searches.insert(0, trimmed);
-            self.prefs.recent_searches.truncate(8);
+            self.prefs.recent_searches.truncate(5);
             let cfg = self.current_app_config();
             let path = self.paths.config_path.clone();
             self.rt.spawn(async move {
@@ -2238,6 +2335,10 @@ impl LaflixApp {
 
     pub fn start_playback(&mut self, ctx: &Context, target: PlaybackTarget) {
         self.clear_hover();
+        if target.url.is_empty() && target.torrent_hash.is_some() {
+            self.begin_torrent_playback(ctx, target);
+            return;
+        }
         let now = Self::now(ctx);
         let entry = self.progress.iter().find(|entry| {
             entry.media_type == target.media_type
@@ -2316,6 +2417,81 @@ impl LaflixApp {
             marked_watched: false,
         });
         self.fetch_subtitles_for_player(ctx);
+        ctx.request_repaint();
+    }
+
+    fn stop_torrent_hash(&self, hash: String) {
+        let runtime = self.torrent_runtime.clone();
+        self.rt.spawn(async move {
+            if let Some(engine) = runtime.current().await {
+                let _ = engine.stop(&hash, false).await;
+            }
+        });
+    }
+
+    /// Resolves a torrent infoHash into a localhost streaming bridge URL and
+    /// then starts normal playback against that URL.
+    fn begin_torrent_playback(&mut self, ctx: &Context, target: PlaybackTarget) {
+        let Some(hash) = target.torrent_hash.clone() else {
+            return;
+        };
+        let seq = self.torrent_seq.wrapping_add(1);
+        self.torrent_seq = seq;
+        let file_index = target.torrent_file_index.map(|index| index as usize);
+        let title = target.title.clone();
+        if let Some(previous) = self.active_torrent_hash.clone() {
+            if previous != hash {
+                self.active_torrent_hash = None;
+                self.stop_torrent_hash(previous);
+            }
+        }
+        self.torrent_pending = Some(TorrentPending {
+            request_id: seq,
+            title,
+            target,
+        });
+        let runtime = self.torrent_runtime.clone();
+        let tx = self.tx.clone();
+        let ctx_task = ctx.clone();
+        self.rt.spawn(async move {
+            let result = async {
+                let engine = runtime.engine().await?;
+                let request = TorrentStreamRequest {
+                    magnet: None,
+                    info_hash: Some(hash),
+                    file_index,
+                };
+                let options = TorrentOptions {
+                    max_download_kbps: None,
+                    max_upload_kbps: 0,
+                    listen_port: None,
+                    piece_deadline_ms: 0,
+                };
+                let status = engine
+                    .start(request, options)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                status
+                    .stream_url
+                    .ok_or_else(|| "torrent stream URL missing".to_string())
+            }
+            .await;
+            match result {
+                Ok(url) => {
+                    let _ = tx.send(AppMsg::TorrentReady {
+                        request_id: seq,
+                        url,
+                    });
+                }
+                Err(error) => {
+                    let _ = tx.send(AppMsg::TorrentFailed {
+                        request_id: seq,
+                        error,
+                    });
+                }
+            }
+            ctx_task.request_repaint();
+        });
         ctx.request_repaint();
     }
 
@@ -2561,17 +2737,25 @@ impl LaflixApp {
                     continue;
                 };
                 for stream in streams {
-                    let Some(url) = stream.url.clone() else {
-                        continue;
+                    let mut direct_url: Option<String> = None;
+                    if let Some(url) = stream.url.clone() {
+                        if laflix_security::validate_stream_url(&url, allow_local)
+                            .await
+                            .is_ok()
+                        {
+                            direct_url = Some(url);
+                        }
+                    }
+                    let torrent_hash = if direct_url.is_none() {
+                        stream.info_hash.clone()
+                    } else {
+                        None
                     };
-                    if laflix_security::validate_stream_url(&url, allow_local)
-                        .await
-                        .is_err()
-                    {
+                    if direct_url.is_none() && torrent_hash.is_none() {
                         continue;
                     }
                     chosen = Some(PlaybackTarget {
-                        url,
+                        url: direct_url.unwrap_or_default(),
                         title: format!("{base} · {next_label} · {next_title}"),
                         media_type: media_type.clone(),
                         media_id: media_id.clone(),
@@ -2582,6 +2766,12 @@ impl LaflixApp {
                         series_id: Some(series_id.clone()),
                         series_name: Some(base.clone()),
                         episode_id: Some(next_id.clone()),
+                        torrent_hash: torrent_hash.clone(),
+                        torrent_file_index: if torrent_hash.is_some() {
+                            stream.file_idx
+                        } else {
+                            None
+                        },
                     });
                     break 'outer;
                 }
@@ -2702,6 +2892,9 @@ impl LaflixApp {
         let Some(session) = self.player.take() else {
             return;
         };
+        if let Some(hash) = self.active_torrent_hash.take() {
+            self.stop_torrent_hash(hash);
+        }
         if session.fullscreen {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
@@ -3085,6 +3278,38 @@ impl LaflixApp {
                     self.show_toast(ctx, message);
                 }
                 ctx.request_repaint();
+            }
+            AppMsg::TorrentReady { request_id, url } => {
+                if self
+                    .torrent_pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.request_id == request_id)
+                {
+                    if let Some(mut pending) = self.torrent_pending.take() {
+                        if let Some(hash) = pending.target.torrent_hash.clone() {
+                            if let Some(previous) = self.active_torrent_hash.replace(hash.clone()) {
+                                if previous != hash {
+                                    self.stop_torrent_hash(previous);
+                                }
+                            }
+                        }
+                        pending.target.url = url;
+                        self.start_playback(ctx, pending.target);
+                    }
+                }
+            }
+            AppMsg::TorrentFailed { request_id, error } => {
+                if self
+                    .torrent_pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.request_id == request_id)
+                {
+                    self.torrent_pending = None;
+                    self.show_toast(
+                        ctx,
+                        format!("Torrent failed: {}", theme::truncate(&error, 120)),
+                    );
+                }
             }
             AppMsg::NextEpisodeReady {
                 media_type,

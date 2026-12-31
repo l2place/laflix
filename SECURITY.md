@@ -4,12 +4,12 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.8.x | Yes (current release) |
-| 0.7.x | No |
-| 0.6.x | No |
-| < 0.6.0 | No |
+| 0.10.x | Yes (current release) |
+| 0.9.x | No |
+| 0.8.x | No |
+| < 0.8.0 | No |
 
-LAFLIX is pre-1.0. Security fixes land on `main` and in the next 0.8.x patch release.
+LAFLIX is pre-1.0. Security fixes land on `main` and in the next 0.10.x patch release.
 
 ## Reporting a vulnerability
 
@@ -38,9 +38,9 @@ Do not include real third-party secrets, personal data or malicious payloads bey
 - Coordinated disclosure: we will agree on a timeline with you before any public write-up. Credit is given unless you prefer otherwise.
 - Please give us a reasonable window to ship a fix before publishing details.
 
-## Threat model & controls (0.8.0 native build)
+## Threat model & controls (0.10.0 desktop + web build)
 
-LAFLIX 0.8.0 is a single local desktop process (eframe/egui + wgpu). It does not open an HTTP server, so there is no loopback API, bearer token or CORS surface to protect.
+LAFLIX 0.10.0 ships a pure-Rust native desktop process (eframe/egui + wgpu) and a static browser build at [laflix.site](https://laflix.site). Neither has a remote backend, bearer token or CORS API surface. While a torrent is streaming, the desktop app opens a loopback-only (`127.0.0.1`) HTTP range bridge for FFmpeg; the bridge serves only the selected torrent file, requires its per-session token and closes when playback stops or the source changes.
 
 ### In scope
 
@@ -59,7 +59,7 @@ LAFLIX 0.8.0 is a single local desktop process (eframe/egui + wgpu). It does not
 
 - **FFmpeg follow-up requests are not pinned or re-validated.** The start URL is checked once in `laflix-security`, but FFmpeg resolves it independently and may follow redirects or fetch HLS/DASH segment URLs that point at other hosts. Full egress control would require a local pinned proxy or OS firewall rules; treat add-ons you install as trusted software input.
 - **Local data is plaintext.** The SQLite database (`laflix.db`) and cached images are stored unencrypted under the user profile; OS account permissions are the boundary. The current release stores no provider credentials or secrets.
-- **Torrents are not enabled.** No torrent client, DHT, upload or range bridge exists in 0.8.0.
+- **Torrent streaming is desktop-only and upload-disabled.** The bundled `laflix-torrent` engine uses librqbit with `disable-upload`, reads only the selected media file and exposes it to FFmpeg through the loopback range bridge. The web build cannot join a torrent swarm and marks `infoHash` sources as desktop-only. Torrent metadata and peers are untrusted network input like any stream host.
 - **Add-on registry is not a reputation system.** Curated entries are fetched live, but installing a custom add-on is your choice; its metadata and stream URLs are untrusted input.
 - **Dependencies and OS.** Third-party add-ons, stream hosts, FFmpeg itself, graphics/audio drivers and the operating system are out of scope.
 

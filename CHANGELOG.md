@@ -5,6 +5,34 @@ All notable changes to LAFLIX are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-30
+
+### Added
+
+- **Typeable skip intervals (1–60 s).** Settings → Playback skip sliders now cover 1–60 s for both Skip forward / back and Long skip, and each has an editable numeric field (`widgets::number_input`) beside it: type a value and it clamps live to 1–60, updates the slider immediately, normalises on blur/Enter, and saves with Settings. `Settings::normalize` clamps both fields to 1–60.
+
+- **Torrent streaming engine.** Restored and wired the pure-Rust `laflix-torrent` crate (librqbit 9.1, DHT/tracker metadata, single-file sequential piece priority, localhost-only HTTP range bridge, uploads compiled out with `disable-upload`). Torrent-only add-on sources (Torrentio `infoHash` + `fileIdx`) now show a real **Play** button instead of "Torrent engine pending". Clicking it opens a "Opening torrent stream" overlay while metadata resolves, then hands the bridge URL to the native FFmpeg player — 1080p/4K torrents stream and seek progressively. The engine is created lazily on first use, shares one session across playback, stops the previous torrent when switching sources, and stops on player close. Autoplay-next also accepts torrent-only sources for the next episode.
+- **Background stream prefetch.** Opening Details (or picking another episode) starts fetching sources immediately in the background instead of waiting for the Play button, so the Sources list is already populated the moment Play is clicked — matching Stremio's flow.
+- **Capped source list.** Sources render the first 40 rows instantly with a **Show all N sources** button for the rest, instead of laying out up to 200 heavy immediate-mode rows every frame; filters and sort changes reset the cap.
+
+### Changed
+
+- **Top-bar expanding search.** Search moved out of Categories, Discover and the Search page into the top navigation, between My List and Add-ons. Collapsed it is a round magnifier button; clicking expands it with an eased width animation into a glass pill that also slides to the centre of the gap between My List and Add-ons. The refined pill uses a soft shadow halo, raised dark glass fill, top sheen, hairline border, animated focus glow and LAFLIX-red ring; glyphs and icons are optically centred vertically, the clear control is a subtle circular X, and an `esc` keycap hint sits on the right while the field is empty. Typing jumps to Search and runs the existing debounced fan-out search live; Enter searches immediately, Esc or an outside click collapses it, and the clear X empties it. The bar now resets every time it closes or the user leaves Search — query, results and loading state clear via `reset_search`, so reopening always starts empty. **Recent searches** (up to 5) are stored in `config.json` (`recent_searches`), deduplicated with prefix cleanup, and shown as a floating dropdown under the bar while it is open and empty: click a row to search it again, or **Clear** to wipe the history. The Search page keeps type chips and results without duplicating the input; Categories and Discover reverted to their clean layouts with no inline search bars. `widgets::search_field*` and the temporary `centered_search` helper were removed.
+- Workspace version bumped to 0.10.0; added `librqbit`, `axum`, `tokio-util`, `parking_lot`, `uuid`, `anyhow`, `bytes`, `tower` workspace dependencies and the `laflix-torrent` member.
+- `LaflixError` gained `InvalidInput`, `Unsupported`, `Timeout`, `Upstream`, `Conflict` variants plus `code()` for the torrent crate.
+
+## [0.9.1] - 2026-12-30
+
+### Changed
+
+- **Borderless frameless window.** Removed the Windows title bar and frame entirely (`with_decorations(false)` plus `DWMWA_BORDER_COLOR = none`), so the app paints edge to edge. Native-feeling window controls (minimise, maximise/restore, close with red hover) are drawn in the top-right corner on every screen — Home, Categories, Discover, onboarding, Details and the player. The top nav background is draggable to move the window (double-click toggles maximise), onboarding/player get a top drag strip, and invisible edge/corner hit zones invoke native resizing with the proper resize cursors. The player's CC/speed buttons shift left to make room; chrome hides in fullscreen playback. Centring now lands exact in the work area since outer size equals client size (1440×900 at 240,66 on 1920×1080).
+- **Discover catalog tabs span the full row.** The old small left-aligned chips are replaced by equal-width tabs that stretch edge to edge across the content area. Labels now use the Archivo Black display face (19 px, auto-shrinking to fit narrower windows) paired with a smaller uppercase type tag; the active tab gets white text, a subtle surface lift and a red underline across its slot, inactive tabs are muted with a hover lift. Extra catalogs from more add-ons wrap into balanced rows using the same slot width.
+- **Categories filters are now dropdown selects.** Catalog, Genre/Year and Sort render as three compact select boxes inside the filter panel; clicking one opens a styled dropdown list of its options (Catalog rows show add-on + type and check the active catalog; Genre/Year is a scrollable list with the active option checked and brought into view; Sort lists the four orders). Selecting an option applies it and closes the menu; clicking outside, pressing Escape, or toggling the same select closes it, and an outside click that dismisses a menu no longer opens a title underneath. Long lists show a persistent scrollbar. The old inline card grid, chip walls and per-section headers are gone.
+
+### Fixed
+
+- **Details modal dimming after an outside click.** Dismissing Details by clicking the dimmed backdrop raises that backdrop layer to the top of egui's foreground area order. The modal nonce was derived from the currently open details (`unwrap_or(1)`), so the next open reused the same layer ids and inherited the reordered stack — drawing the dim backdrop over the panel and making the whole Details view look dark. `open_details` now advances a monotonic `details_nonce` counter, so every open gets fresh layer ids in the correct order (backdrop → panel → close button) and the modal always renders at full brightness.
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

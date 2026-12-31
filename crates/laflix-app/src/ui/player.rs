@@ -262,7 +262,10 @@ impl LaflixApp {
 
                 // Top-right quick controls: subtitles and playback speed.
                 let top_right_rect = Rect::from_min_size(
-                    Pos2::new(screen.right() - 32.0 - 300.0, screen.top() + 22.0),
+                    Pos2::new(
+                        screen.right() - crate::ui::WINDOW_CHROME_RESERVED - 16.0 - 300.0,
+                        screen.top() + 22.0,
+                    ),
                     Vec2::new(300.0, 40.0),
                 );
                 ui.scope_builder(

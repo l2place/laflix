@@ -1,6 +1,6 @@
 # LAFLIX Web
 
-Browser build of LAFLIX wearing the same 0.10 design as the native desktop app: same palette
+Browser build of LAFLIX — live at [laflix.site](https://laflix.site) — wearing the same 0.10 design as the native desktop app: same palette
 (`#141414` page, `#181818` surfaces, `#E50914` signal red), Archivo Black + Inter type,
 folded-L mark, billboard hero and card system.
 

@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Painter, Pos2, Rect, Response,
-    RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Pos2, Rect, Response, Sense,
+    Stroke, StrokeKind, Ui, Vec2,
 };
 
 use crate::theme;
@@ -305,112 +305,6 @@ pub fn switch(ui: &mut Ui, on: bool) -> bool {
     response.clicked()
 }
 
-pub fn search_field(ui: &mut Ui, value: &mut String, width: f32, id_salt: &str) -> bool {
-    let desired_height = 58.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, desired_height), Sense::hover());
-    let response = ui.interact(rect, Id::unique((id_salt, "field")), Sense::click());
-    let input_id = Id::unique((id_salt, "input"));
-    let focused = ui.memory(|m| m.has_focus(input_id));
-    let hovered = response.hovered();
-    let border = if focused {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 170)
-    } else if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 70)
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 42)
-    };
-    let painter = ui.painter();
-    painter.rect_filled(
-        rect,
-        CornerRadius::same(6),
-        if focused {
-            Color32::from_rgb(32, 32, 32)
-        } else {
-            Color32::from_rgb(27, 27, 27)
-        },
-    );
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(6),
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-    paint_icon(
-        painter,
-        Pos2::new(rect.left() + 26.0, rect.center().y),
-        22.0,
-        Icon::Search,
-        theme::MUTED,
-        false,
-    );
-    let mut changed = false;
-    let text_rect = Rect::from_min_max(
-        Pos2::new(rect.left() + 48.0, rect.top()),
-        Pos2::new(rect.right() - 50.0, rect.bottom()),
-    );
-    let input_id = Id::unique((id_salt, "input"));
-    ui.scope_builder(
-        egui::UiBuilder::new().max_rect(text_rect.shrink2(Vec2::new(0.0, 10.0))),
-        |ui| {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let edit = egui::TextEdit::singleline(value)
-                    .id(input_id)
-                    .frame(
-                        egui::Frame::new()
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
-                            .inner_margin(egui::Margin::same(0)),
-                    )
-                    .hint_text(RichText::new("Search movies, series, titles…").color(theme::DIM))
-                    .font(theme::body_font(20.0))
-                    .desired_width(f32::INFINITY);
-                let response = ui.add(edit);
-                changed = response.changed();
-                if response.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && !value.trim().is_empty()
-                {
-                    changed = true;
-                }
-            });
-        },
-    );
-    if response.clicked() && !focused {
-        ui.memory_mut(|m| m.request_focus(input_id));
-    }
-    if focused && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        ui.memory_mut(|m| m.surrender_focus(input_id));
-    }
-    if !value.is_empty() {
-        let close_rect = Rect::from_center_size(
-            Pos2::new(rect.right() - 28.0, rect.center().y),
-            Vec2::splat(34.0),
-        );
-        let close_resp = ui.interact(close_rect, Id::unique((id_salt, "clear")), Sense::click());
-        let close_hover =
-            ui.ctx()
-                .animate_bool_with_time(close_resp.id.with("h"), close_resp.hovered(), 0.12);
-        ui.painter().circle_filled(
-            close_rect.center(),
-            16.0,
-            theme::alpha(Color32::WHITE, 0.12 * close_hover),
-        );
-        paint_icon(
-            ui.painter(),
-            close_rect.center(),
-            17.0,
-            Icon::Close,
-            theme::mix(theme::MUTED, Color32::WHITE, close_hover),
-            false,
-        );
-        if close_resp.clicked() {
-            value.clear();
-            changed = true;
-        }
-    }
-    changed
-}
-
 /// Custom red slider. Returns true when the value changed.
 pub fn red_slider(
     ui: &mut Ui,
@@ -467,6 +361,92 @@ pub fn red_slider(
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
+    changed
+}
+
+/// Small editable integer field (used beside sliders). Typing commits live,
+/// clamping to `min..=max`; the raw text is kept while focused and normalised
+/// to the clamped value on blur or Enter.
+pub fn number_input(
+    ui: &mut Ui,
+    id_salt: &str,
+    value: &mut u32,
+    min: u32,
+    max: u32,
+    width: f32,
+) -> bool {
+    let input_id = egui::Id::unique((id_salt, "num-input"));
+    let buf_id = egui::Id::unique((id_salt, "num-buffer"));
+    let focused = ui.memory(|m| m.has_focus(input_id));
+    let mut text = if focused {
+        ui.data(|d| d.get_temp::<String>(buf_id))
+            .unwrap_or_else(|| value.to_string())
+    } else {
+        value.to_string()
+    };
+    let mut changed = false;
+    let edit = egui::TextEdit::singleline(&mut text)
+        .id(input_id)
+        .char_limit(2)
+        .frame(
+            egui::Frame::new()
+                .fill(Color32::from_rgb(22, 22, 22))
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(6, 5)),
+        )
+        .font(theme::body_font(13.5))
+        .text_color(Color32::WHITE)
+        .align(Align2::CENTER_CENTER)
+        .desired_width(width);
+    let resp = ui.add(edit);
+    let focus_t = ui.ctx().animate_bool_with_time(
+        egui::Id::unique((id_salt, "num-focus")),
+        resp.has_focus(),
+        0.14,
+    );
+    let hover_t = ui.ctx().animate_bool_with_time(
+        egui::Id::unique((id_salt, "num-hover")),
+        resp.hovered() || resp.has_focus(),
+        0.12,
+    );
+    let border = if focus_t > 0.01 {
+        theme::mix(
+            theme::alpha(Color32::WHITE, 0.16),
+            theme::alpha(theme::ACCENT, 0.9),
+            focus_t,
+        )
+    } else {
+        theme::mix(
+            theme::alpha(Color32::WHITE, 0.14),
+            theme::alpha(Color32::WHITE, 0.30),
+            hover_t,
+        )
+    };
+    ui.painter().rect_stroke(
+        resp.rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0 + 0.2 * focus_t, border),
+        StrokeKind::Inside,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Text);
+    }
+    if resp.changed() {
+        let trimmed = text.trim().to_string();
+        if let Ok(parsed) = trimmed.parse::<u32>() {
+            let clamped = parsed.clamp(min, max);
+            if *value != clamped {
+                *value = clamped;
+                changed = true;
+            }
+        }
+    }
+    let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if resp.lost_focus() || enter {
+        text = value.to_string();
+    }
+    ui.data_mut(|d| d.insert_temp(buf_id, text));
     changed
 }
 
