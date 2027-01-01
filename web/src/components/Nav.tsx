@@ -199,9 +199,9 @@ export function Nav() {
             href={GITHUB_URL}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] bg-white px-3.5 text-[0.82rem] font-semibold text-[#141414] transition-colors hover:bg-white/85"
+            className="group inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-white/10 bg-white/[0.04] px-3.5 text-[0.82rem] font-medium text-copy transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.04] hover:border-accent-deep hover:bg-accent-deep hover:text-white hover:shadow-[0_8px_20px_rgba(158,8,16,0.45)] active:translate-y-0 active:scale-[0.98]"
           >
-            <Download size={14} /> Install app
+            <Download size={14} className="transition-transform duration-200 group-hover:translate-y-[1px]" /> Install app
           </a>
           <TopLink to="/addons" label="Add-ons" active={location.pathname === '/addons'} />
           <TopLink to="/settings" label="Settings" active={location.pathname === '/settings'} />
@@ -244,9 +244,9 @@ export function Nav() {
             href={GITHUB_URL}
             target="_blank"
             rel="noreferrer"
-            className="mt-2 flex items-center justify-center gap-2 rounded-[6px] bg-white px-3 py-2.5 text-[0.9rem] font-semibold text-[#141414] transition-colors hover:bg-white/85"
+            className="group mt-2 flex items-center justify-center gap-2 rounded-[6px] border border-white/10 bg-white/[0.05] px-3 py-2.5 text-[0.9rem] font-medium text-copy transition-all duration-200 hover:border-accent-deep hover:bg-accent-deep hover:text-white active:scale-[0.99]"
           >
-            <Download size={15} /> Install app · GitHub
+            <Download size={15} className="transition-transform duration-200 group-hover:translate-y-[1px]" /> Install app · GitHub
           </a>
         </div>
       )}

@@ -38,14 +38,14 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
       aria-label={label}
       onClick={() => onChange(!checked)}
       className={clsx(
-        'relative h-[26px] w-[46px] shrink-0 rounded-full transition-colors duration-150',
-        checked ? 'bg-accent' : 'bg-white/20',
+        'relative inline-flex h-[28px] w-[48px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        checked ? 'border-accent bg-accent hover:bg-accent-hover' : 'border-white/15 bg-white/15 hover:bg-white/25',
       )}
     >
       <span
         className={clsx(
-          'absolute top-[3px] h-5 w-5 rounded-full bg-white shadow transition-transform duration-150',
-          checked ? 'translate-x-[23px]' : 'translate-x-[3px]',
+          'pointer-events-none absolute left-[3px] top-1/2 h-[20px] w-[20px] -translate-y-1/2 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.45)] transition-transform duration-200 ease-out',
+          checked ? 'translate-x-[22px]' : 'translate-x-0',
         )}
       />
     </button>
