@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Menu, Search, X, History } from 'lucide-react';
+import { Download, History, Menu, Search, X } from 'lucide-react';
 import clsx from 'clsx';
 import { Logo } from './common';
 import { useStore } from '@/lib/store';
+
+const GITHUB_URL = 'https://github.com/l2place/laflix';
 
 const LINKS = [
   { to: '/', label: 'Home' },
@@ -193,6 +195,14 @@ export function Nav() {
         </div>
 
         <div className="hidden items-center gap-4 md:flex">
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] bg-white px-3.5 text-[0.82rem] font-semibold text-[#141414] transition-colors hover:bg-white/85"
+          >
+            <Download size={14} /> Install app
+          </a>
           <TopLink to="/addons" label="Add-ons" active={location.pathname === '/addons'} />
           <TopLink to="/settings" label="Settings" active={location.pathname === '/settings'} />
           <Link to="/settings" aria-label="Profile" className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-accent font-display text-[0.85rem] text-white transition hover:bg-accent-hover">
@@ -230,6 +240,14 @@ export function Nav() {
               );
             })}
           </div>
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 flex items-center justify-center gap-2 rounded-[6px] bg-white px-3 py-2.5 text-[0.9rem] font-semibold text-[#141414] transition-colors hover:bg-white/85"
+          >
+            <Download size={15} /> Install app · GitHub
+          </a>
         </div>
       )}
     </header>
