@@ -37,7 +37,8 @@ import clsx from 'clsx';
 
 const REPO_URL = 'https://github.com/l2place/laflix';
 const RELEASES_URL = `${REPO_URL}/releases`;
-const LATEST_RELEASE_URL = `${REPO_URL}/releases/latest`;
+const RELEASE_URL = `${REPO_URL}/releases/tag/v0.10.0`;
+const DOWNLOAD_URL = `${REPO_URL}/releases/download/v0.10.0/laflix-0.10.0-windows-x64.zip`;
 const ISSUES_URL = `${REPO_URL}/issues`;
 const CHANGELOG_URL = `${REPO_URL}/blob/main/CHANGELOG.md`;
 
@@ -597,7 +598,7 @@ function Install() {
         <SectionHead
           eyebrow="Install"
           title={<>Pick a lane. You're watching in minutes.</>}
-          sub="LAFLIX is a desktop app, not a website. Download the latest tagged release or build the 0.10 native app straight from source."
+          sub="LAFLIX is a desktop app, not a website. Download the 0.10.0 native Windows build, or compile it straight from source."
         />
 
         <div className="mt-10 grid gap-5 lg:grid-cols-3">
@@ -609,22 +610,23 @@ function Install() {
                 <span className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-accent/25 bg-accent/15 text-[#ff6b73]"><Download size={20} /></span>
                 <span className="rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-[#ff8a8f]">Easiest</span>
               </div>
-              <h3 className="mt-4 text-[1.2rem] font-semibold text-white">Download the release</h3>
+              <h3 className="mt-4 text-[1.2rem] font-semibold text-white">Download LAFLIX 0.10.0</h3>
               <p className="mt-2 text-[0.88rem] leading-relaxed text-muted">
-                Grab the Windows build from GitHub Releases. The tagged release is 0.10.0: the pure Rust native app with
-                <span className="text-copy"> anime catalogs</span>, torrent streaming and the Windows install script.
+                Pure Rust native Windows x64 build. Download the zip, extract it and run the install script — or grab
+                <span className="text-copy"> laflix.exe</span> directly. Includes anime catalogs, torrent streaming and subtitles.
               </p>
               <div className="mt-4 flex flex-wrap gap-1.5">
-                {['laflix.exe', 'install-windows.ps1', 'SHA256SUMS'].map((t) => (
+                {['laflix-0.10.0-windows-x64.zip', 'laflix.exe', 'install-windows.ps1', 'SHA256SUMS.txt'].map((t) => (
                   <span key={t} className="rounded-[5px] bg-white/[0.07] px-2 py-1 text-[0.72rem] text-copy">{t}</span>
                 ))}
               </div>
+              <p className="mt-2 text-[0.76rem] text-dim">Windows x64 · 8.5 MB zip · SHA-256 checksums included</p>
               <div className="mt-auto flex flex-wrap gap-2 pt-6">
-                <a href={LATEST_RELEASE_URL} target="_blank" rel="noreferrer" className="fab-white h-11 px-5 text-[0.88rem]">
-                  <Download size={16} /> Latest release
+                <a href={DOWNLOAD_URL} target="_blank" rel="noreferrer" className="fab-white h-11 px-5 text-[0.88rem]">
+                  <Download size={16} /> Download for Windows
                 </a>
-                <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="fab-ghost h-11 px-4 text-[0.88rem]">
-                  All releases
+                <a href={RELEASE_URL} target="_blank" rel="noreferrer" className="fab-ghost h-11 px-4 text-[0.88rem]">
+                  Release notes
                 </a>
               </div>
             </div>
@@ -659,7 +661,7 @@ function Install() {
               </div>
               <h3 className="mt-4 text-[1.2rem] font-semibold text-white">Register as a Windows app</h3>
               <p className="mt-2 text-[0.88rem] leading-relaxed text-muted">
-                Give LAFLIX a Start Menu entry, Windows Search result, <code className="rounded bg-white/[0.07] px-1.5 py-0.5 font-mono text-[0.76rem] text-copy">Win+R laflix</code> and a proper uninstall entry. Run it from the repo root.
+                Give LAFLIX a Start Menu entry, Windows Search result, <code className="rounded bg-white/[0.07] px-1.5 py-0.5 font-mono text-[0.76rem] text-copy">Win+R laflix</code> and a proper uninstall entry. Run it from the extracted release folder (or the repo root when building from source).
               </p>
               <div className="mt-4">
                 <CopyBlock language="powershell" label="PowerShell" code={CODE_WINDOWS} />
