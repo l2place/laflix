@@ -2,7 +2,7 @@
   "name": "laflix-web",
   "private": true,
   "version": "0.10.0",
-  "description": "LAFLIX web — cinematic streaming shell in the browser, same design as the native app.",
+  "description": "LAFLIX 0.10 web — open-source streaming shell in the browser at laflix.site, same design as the native app.",
   "license": "MIT",
   "type": "module",
   "scripts": {

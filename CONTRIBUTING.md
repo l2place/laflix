@@ -31,7 +31,7 @@ The first launch creates the data directory and shows onboarding. Click **Instal
 | `crates/laflix-player` | Native FFmpeg video/audio decode and cpal output |
 | `crates/laflix-app` | eframe/egui native interface, state, views, bundled fonts and icon |
 | `migrations/` | SQLite schema (`0001_init.sql`) |
-| `docs/assets/` | Logo lockup and native screenshots |
+| `docs/assets/` | Logo lockup and screenshots (home, playback, settings) |
 
 There are no legacy web shells in the tree: the app is the single `laflix-app` binary plus the support crates listed above.
 
