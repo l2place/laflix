@@ -273,7 +273,66 @@ function Nav() {
   );
 }
 
+function useCounters() {
+  const [visitors, setVisitors] = useState<number | null>(null);
+  const [installs, setInstalls] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    // One hit per browser; refreshes read the running total instead of inflating it.
+    let seen = false;
+    try { seen = localStorage.getItem('laflix.site.seen') === '1'; } catch { seen = false; }
+    const ns = 'l2place-laflix';
+    const key = 'site-visitors';
+    fetch(`https://abacus.jasoncameron.dev/${seen ? 'get' : 'hit'}/${ns}/${key}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled) return;
+        const v = Number(d?.value);
+        if (Number.isFinite(v)) setVisitors(v);
+        if (!seen) { try { localStorage.setItem('laflix.site.seen', '1'); } catch { /* private mode */ } }
+      })
+      .catch(() => undefined);
+
+    (async () => {
+      try {
+        const res = await fetch('https://api.github.com/repos/l2place/laflix/releases?per_page=100', { cache: 'no-store' });
+        if (!res.ok) throw new Error('rate limited');
+        const releases = await res.json();
+        const total = Array.isArray(releases)
+          ? releases.reduce((sum: number, r: { assets?: Array<{ download_count?: number }> }) => sum + (Array.isArray(r.assets) ? r.assets.reduce((n: number, a: { download_count?: number }) => n + (Number(a.download_count) || 0), 0) : 0), 0)
+          : NaN;
+        if (!Number.isFinite(total)) throw new Error('bad payload');
+        if (!cancelled) setInstalls(total);
+      } catch {
+        try {
+          const res = await fetch('https://img.shields.io/github/downloads/l2place/laflix/total.json', { cache: 'no-store' });
+          const d = await res.json();
+          const n = Number(String(d?.value ?? '').replace(/[^0-9]/g, ''));
+          if (!cancelled && Number.isFinite(n)) setInstalls(n);
+        } catch { /* leave placeholder */ }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  return { visitors, installs };
+}
+
+function CounterPill({ icon: Icon, value, label, hint }: { icon: typeof Eye; value: number | null; label: string; hint: string }) {
+  const text = value === 1 ? label.replace(/s$/, '') : label;
+  return (
+    <span
+      title={hint}
+      className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-2 text-[0.8rem] text-muted transition-colors duration-200 hover:border-white/20 hover:bg-white/[0.07]"
+    >
+      <Icon size={14} className="text-[#ff6b73]" />
+      <span className="font-semibold tabular-nums text-white">{value === null ? '···' : value.toLocaleString('en-US')}</span>
+      {text}
+    </span>
+  );
+}
+
 function Hero() {
+  const { visitors, installs } = useCounters();
   return (
     <section id="home" className="relative overflow-hidden pb-16 pt-[118px] sm:pt-[140px] lg:pb-24">
       <div className="pointer-events-none absolute inset-0 -z-10">
@@ -312,6 +371,13 @@ function Hero() {
             {['Windows · macOS · Linux', 'MIT License', 'No accounts', 'No telemetry'].map((t) => (
               <span key={t} className="inline-flex items-center gap-1.5"><Check size={14} className="text-accent" /> {t}</span>
             ))}
+          </div>
+          <div className="mt-6 flex flex-wrap items-center gap-2.5">
+            <CounterPill icon={Eye} value={visitors} label="visitors" hint="Unique visits counted by the free Abacus counter — no cookies, no analytics." />
+            <CounterPill icon={Download} value={installs} label="installs" hint="Total downloads of LAFLIX release assets on GitHub." />
+            <span className="ml-1 hidden items-center gap-1.5 text-[0.72rem] text-dim sm:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" /> live from GitHub
+            </span>
           </div>
         </div>
 
