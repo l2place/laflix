@@ -597,7 +597,7 @@ function Install() {
         <SectionHead
           eyebrow="Install"
           title={<>Pick a lane. You're watching in minutes.</>}
-          sub="LAFLIX is a desktop app, not a website. Download the latest tagged release or build the 0.10 native rewrite straight from source."
+          sub="LAFLIX is a desktop app, not a website. Download the latest tagged release or build the 0.10 native app straight from source."
         />
 
         <div className="mt-10 grid gap-5 lg:grid-cols-3">
@@ -611,11 +611,11 @@ function Install() {
               </div>
               <h3 className="mt-4 text-[1.2rem] font-semibold text-white">Download the release</h3>
               <p className="mt-2 text-[0.88rem] leading-relaxed text-muted">
-                Grab the Windows installer from GitHub Releases. The tagged release is 0.5.0; the 0.10.0 native rewrite is on
-                <span className="text-copy"> main</span> and ships as builds land.
+                Grab the Windows build from GitHub Releases. The tagged release is 0.10.0: the pure Rust native app with
+                <span className="text-copy"> anime catalogs</span>, torrent streaming and the Windows install script.
               </p>
               <div className="mt-4 flex flex-wrap gap-1.5">
-                {['Setup .exe', 'MSI', 'laflix.exe', 'SHA256SUMS'].map((t) => (
+                {['laflix.exe', 'install-windows.ps1', 'SHA256SUMS'].map((t) => (
                   <span key={t} className="rounded-[5px] bg-white/[0.07] px-2 py-1 text-[0.72rem] text-copy">{t}</span>
                 ))}
               </div>

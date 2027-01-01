@@ -34,6 +34,7 @@ pub(crate) const ROW_PREFETCH_POSTERS: usize = 24;
 const HOME_ROWS_PER_ADDON: usize = 4;
 const HOME_ROWS_TOTAL: usize = 12;
 const HOVER_DELAY: f64 = 0.38;
+const ANIME_ADDON_ID: &str = "community.anime.kitsu";
 const PROGRESS_SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
@@ -68,14 +69,16 @@ pub enum SearchKind {
     All,
     Movie,
     Series,
+    Anime,
     Other,
 }
 
 impl SearchKind {
-    pub const ALL: [SearchKind; 4] = [
+    pub const ALL: [SearchKind; 5] = [
         SearchKind::All,
         SearchKind::Movie,
         SearchKind::Series,
+        SearchKind::Anime,
         SearchKind::Other,
     ];
 
@@ -84,16 +87,21 @@ impl SearchKind {
             SearchKind::All => "All",
             SearchKind::Movie => "Movies",
             SearchKind::Series => "Series",
+            SearchKind::Anime => "Anime",
             SearchKind::Other => "Other",
         }
     }
 
-    pub fn matches(self, media_type: &str) -> bool {
+    pub fn matches(self, item: &MetaPreview) -> bool {
+        let anime = item.media_type == "anime" || item.id.starts_with("kitsu:");
         match self {
             SearchKind::All => true,
-            SearchKind::Movie => media_type == "movie",
-            SearchKind::Series => media_type == "series",
-            SearchKind::Other => media_type != "movie" && media_type != "series",
+            SearchKind::Movie => item.media_type == "movie",
+            SearchKind::Series => item.media_type == "series" && !anime,
+            SearchKind::Anime => anime,
+            SearchKind::Other => {
+                !matches!(item.media_type.as_str(), "movie" | "series" | "anime") && !anime
+            }
         }
     }
 }
@@ -655,6 +663,9 @@ pub struct LaflixApp {
     pub hover_panel: Option<HoverPanel>,
     pub hover_panel_rect: Option<Rect>,
     pub hover_in_panel: bool,
+    /// Hover preview stays suppressed until this instant after a wheel scroll,
+    /// so the floating card never steals scrolling or pops back mid-momentum.
+    pub hover_scroll_suppress_until: f64,
     pub frame_hover_signal: Option<HoverSignal>,
     pub scroll_offset: f32,
 
@@ -802,6 +813,7 @@ impl LaflixApp {
             hover_panel: None,
             hover_panel_rect: None,
             hover_in_panel: false,
+            hover_scroll_suppress_until: 0.0,
             frame_hover_signal: None,
             scroll_offset: 0.0,
             player: None,
@@ -840,6 +852,7 @@ impl LaflixApp {
         app.rebuild_home(&cc.egui_ctx);
         app.page_changed_at = Self::now(&cc.egui_ctx);
         app.hero_changed_at = app.page_changed_at;
+        app.ensure_anime_addon(&cc.egui_ctx);
         app
     }
 
@@ -1683,11 +1696,11 @@ impl LaflixApp {
 
     fn apply_meta_to_details(&mut self, meta: MetaDetail) {
         let resume_title = self.details.as_ref().and_then(|details| {
-            if details.media_type == "series" && details.episode_id.is_none() {
+            if is_episodic_type(&details.media_type) && details.episode_id.is_none() {
                 self.progress
                     .iter()
                     .find(|entry| {
-                        entry.media_type == "series"
+                        entry.media_type == details.media_type
                             && entry.media_id == details.id
                             && entry.position_seconds > 5.0
                     })
@@ -1699,7 +1712,9 @@ impl LaflixApp {
         let Some(details) = self.details.as_mut() else {
             return;
         };
-        if details.media_type == "series" && !meta.videos.is_empty() && details.episode_id.is_none()
+        if is_episodic_type(&details.media_type)
+            && !meta.videos.is_empty()
+            && details.episode_id.is_none()
         {
             let preferred = resume_title
                 .as_deref()
@@ -1715,11 +1730,7 @@ impl LaflixApp {
                             .unwrap_or(false)
                     })
                 })
-                .or_else(|| {
-                    meta.videos
-                        .iter()
-                        .find(|video| video.episode.is_some() && video.season.is_some())
-                })
+                .or_else(|| meta.videos.iter().find(|video| video.episode.is_some()))
                 .or_else(|| meta.videos.first());
             if let Some(video) = preferred {
                 details.episode_id = Some(video.id.clone());
@@ -1730,7 +1741,7 @@ impl LaflixApp {
 
     pub fn details_target_id(&self) -> Option<String> {
         let details = self.details.as_ref()?;
-        if details.media_type == "series" {
+        if is_episodic_type(&details.media_type) {
             details.episode_id.clone()
         } else {
             Some(details.id.clone())
@@ -1818,6 +1829,54 @@ impl LaflixApp {
     }
 
     // ---- add-ons --------------------------------------------------------
+
+    /// Ensures anime catalog support exists once per profile: if a catalog
+    /// add-on is configured but no enabled add-on exposes an `anime` catalog,
+    /// provision the curated Anime Kitsu add-on. The one-time marker in
+    /// `config.json` means a later manual removal is respected.
+    pub fn ensure_anime_addon(&mut self, ctx: &Context) {
+        if self.prefs.anime_addon_provisioned || self.install_busy.is_some() {
+            return;
+        }
+        if self.addons.is_empty() {
+            return;
+        }
+        if self
+            .addons
+            .iter()
+            .any(|addon| addon.manifest.id == ANIME_ADDON_ID)
+        {
+            self.prefs.anime_addon_provisioned = true;
+            self.persist_config();
+            return;
+        }
+        if self.addons.iter().any(|addon| {
+            addon.enabled
+                && addon
+                    .manifest
+                    .catalogs
+                    .iter()
+                    .any(|catalog| catalog.media_type == "anime")
+        }) {
+            self.prefs.anime_addon_provisioned = true;
+            self.persist_config();
+            return;
+        }
+        let has_catalog_addon = self
+            .addons
+            .iter()
+            .any(|addon| addon.enabled && addon.manifest.supports_resource_any("catalog"));
+        if !has_catalog_addon {
+            return;
+        }
+        if let Some(url) = laflix_addons::CURATED_ADDONS
+            .iter()
+            .find(|entry| entry.id == ANIME_ADDON_ID)
+            .map(|entry| entry.manifest_url.to_string())
+        {
+            self.install_addon(ctx, url);
+        }
+    }
 
     pub fn install_addon(&mut self, ctx: &Context, url: String) {
         let url = url.trim().to_string();
@@ -2245,6 +2304,25 @@ impl LaflixApp {
             return;
         }
         let now = Self::now(ctx);
+        // Scrolling beats the preview card: any wheel input dismisses it
+        // immediately and keeps it away while the scroll is in motion. The
+        // floating preview sits over the pointer and would otherwise swallow
+        // both the wheel and the card-hover signal underneath it.
+        let scroll_delta = ctx.input(|i| {
+            i.smooth_scroll_delta.y != 0.0
+                || i.events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
+        });
+        if scroll_delta {
+            self.hover_scroll_suppress_until = now + 0.35;
+            self.clear_hover();
+            return;
+        }
+        if now < self.hover_scroll_suppress_until {
+            self.clear_hover();
+            return;
+        }
         let pointer = ctx.pointer_hover_pos();
 
         if let Some(panel) = &mut self.hover_panel {
@@ -2343,7 +2421,7 @@ impl LaflixApp {
         let entry = self.progress.iter().find(|entry| {
             entry.media_type == target.media_type
                 && entry.media_id == target.media_id
-                && (target.media_type != "series" || entry.name == target.title)
+                && (!is_episodic_type(&target.media_type) || entry.name == target.title)
         });
         let mut start_pos = entry.map(|e| e.position_seconds).unwrap_or(0.0);
         if start_pos <= 5.0 {
@@ -2367,7 +2445,7 @@ impl LaflixApp {
             .err()
             .map(|err| err.to_string());
         let series_id = target.series_id.clone().or_else(|| {
-            if target.media_type == "series" {
+            if is_episodic_type(&target.media_type) {
                 Some(target.media_id.clone())
             } else {
                 None
@@ -2496,11 +2574,12 @@ impl LaflixApp {
     }
 
     fn next_episode_for(&self, target: &PlaybackTarget) -> Option<NextEpisode> {
-        if target.media_type != "series" {
+        if !is_episodic_type(&target.media_type) {
             return None;
         }
         let series_id = target.series_id.as_deref().unwrap_or(&target.media_id);
-        let LoadState::Ready(meta) = self.metas.get(&meta_key("series", series_id))? else {
+        let LoadState::Ready(meta) = self.metas.get(&meta_key(&target.media_type, series_id))?
+        else {
             return None;
         };
         let current = target.episode_id.as_deref()?;
@@ -2529,7 +2608,7 @@ impl LaflixApp {
         };
         let media_type = session.media_type.clone();
         let media_id = session.media_id.clone();
-        let subtitle_id = if media_type == "series" {
+        let subtitle_id = if is_episodic_type(&media_type) {
             session
                 .episode_id
                 .clone()
@@ -2691,7 +2770,7 @@ impl LaflixApp {
         }
         let media_type = session.media_type.clone();
         let Some(series_id) = session.series_id.clone().or_else(|| {
-            if media_type == "series" {
+            if is_episodic_type(&media_type) {
                 Some(session.media_id.clone())
             } else {
                 None
@@ -2710,7 +2789,7 @@ impl LaflixApp {
         let addons: Vec<InstalledAddon> = self
             .enabled_addons()
             .into_iter()
-            .filter(|addon| addon.manifest.supports_resource("stream", "series"))
+            .filter(|addon| addon.manifest.supports_resource("stream", &media_type))
             .collect();
         let http = self.http.clone();
         let tx = self.tx.clone();
@@ -2723,10 +2802,11 @@ impl LaflixApp {
             let tasks = addons.into_iter().map(|addon| {
                 let http = http.clone();
                 let next_id = next_id.clone();
+                let media_type = media_type.clone();
                 async move {
                     let addon_name = addon.manifest.name.clone();
                     let result =
-                        laflix_addons::fetch_streams(&http, &addon, "series", &next_id).await;
+                        laflix_addons::fetch_streams(&http, &addon, &media_type, &next_id).await;
                     (addon_name, result)
                 }
             });
@@ -2830,7 +2910,7 @@ impl LaflixApp {
             if state == PlaybackState::Ended {
                 if !session.marked_watched {
                     session.marked_watched = true;
-                    let watched_name = if session.media_type == "series" {
+                    let watched_name = if is_episodic_type(&session.media_type) {
                         session
                             .series_name
                             .clone()
@@ -2966,7 +3046,12 @@ impl LaflixApp {
                         self.onboarding_error = None;
                         self.show_toast(ctx, format!("Installed {name}"));
                         self.persist_library();
+                        if addon.manifest.id == ANIME_ADDON_ID {
+                            self.prefs.anime_addon_provisioned = true;
+                            self.persist_config();
+                        }
                         self.rebuild_home(ctx);
+                        self.ensure_anime_addon(ctx);
                     }
                     Err(err) => {
                         if self.onboarding_busy {
@@ -3482,6 +3567,12 @@ pub fn catalog_key(addon_id: &str, media_type: &str, catalog_id: &str) -> String
 
 pub fn meta_key(media_type: &str, id: &str) -> String {
     format!("{media_type}:{id}")
+}
+
+/// Episodic media types share the episode picker, per-episode streams and
+/// next-episode autoplay flow.
+pub fn is_episodic_type(media_type: &str) -> bool {
+    matches!(media_type, "series" | "anime")
 }
 
 pub fn media_type_label(media_type: &str) -> String {

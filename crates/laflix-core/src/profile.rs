@@ -34,6 +34,9 @@ pub struct AppConfig {
     pub subtitles_enabled: bool,
     pub recent_searches: Vec<String>,
     pub fit_mode: u8,
+    /// One-time migration marker: anime catalog support (Anime Kitsu) has been
+    /// provisioned for this profile. Removing the add-on afterwards is respected.
+    pub anime_addon_provisioned: bool,
 }
 
 impl Default for AppConfig {
@@ -45,6 +48,7 @@ impl Default for AppConfig {
             subtitles_enabled: true,
             recent_searches: Vec::new(),
             fit_mode: 0,
+            anime_addon_provisioned: false,
         }
     }
 }

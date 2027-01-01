@@ -53,6 +53,12 @@ pub const CURATED_ADDONS: &[CuratedAddon] = &[
         description: "Where-to-watch availability links, region dependent.",
         manifest_url: "https://watchhub.strem.io/manifest.json",
     },
+    CuratedAddon {
+        id: "community.anime.kitsu",
+        name: "Anime Kitsu",
+        description: "Anime catalogs, episode metadata and subtitles powered by Kitsu.",
+        manifest_url: "https://anime-kitsu.strem.fun/manifest.json",
+    },
 ];
 
 pub fn normalize_manifest_url(input: &str) -> Result<Url> {

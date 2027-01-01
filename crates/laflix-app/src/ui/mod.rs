@@ -771,8 +771,14 @@ impl LaflixApp {
                     .show(ui, |ui| {
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-                        let (art_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(width, 192.0), Sense::hover());
+                        let (art_rect, art_resp) =
+                            ui.allocate_exact_size(Vec2::new(width, 192.0), Sense::click());
+                        if art_resp.hovered() {
+                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                        if art_resp.clicked() {
+                            action = Some(HoverAction::Details(item.clone()));
+                        }
                         let painter = ui.painter_at(art_rect);
                         painter.rect_filled(art_rect, 0.0, Color32::from_rgb(34, 34, 34));
                         if let Some(tex) = &texture {
@@ -802,11 +808,20 @@ impl LaflixApp {
                                 ui.set_width(width - 32.0);
                                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                                 ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(theme::truncate(&item.name, 30))
-                                            .font(theme::body_font(20.0))
-                                            .color(Color32::WHITE),
+                                    let title_resp = ui.add(
+                                        egui::Label::new(
+                                            RichText::new(theme::truncate(&item.name, 30))
+                                                .font(theme::body_font(20.0))
+                                                .color(Color32::WHITE),
+                                        )
+                                        .sense(Sense::click()),
                                     );
+                                    if title_resp.hovered() {
+                                        ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if title_resp.clicked() {
+                                        action = Some(HoverAction::Details(item.clone()));
+                                    }
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         egui::Frame::new()
                                             .fill(Color32::from_rgb(36, 36, 36))
@@ -818,10 +833,10 @@ impl LaflixApp {
                                             .inner_margin(Margin::symmetric(7, 3))
                                             .show(ui, |ui| {
                                                 ui.label(
-                                                    RichText::new(if item.media_type == "series" {
-                                                        "SERIES"
-                                                    } else {
-                                                        "FILM"
+                                                    RichText::new(match item.media_type.as_str() {
+                                                        "series" => "SERIES",
+                                                        "anime" => "ANIME",
+                                                        _ => "FILM",
                                                     })
                                                     .font(theme::body_font(10.5))
                                                     .color(theme::MUTED),
@@ -1260,7 +1275,8 @@ fn nav_search_widget(
     }
     if icon_resp.clicked() {
         if open {
-            ctx.memory_mut(|m| m.request_focus(input_id));
+            ctx.memory_mut(|m| m.surrender_focus(input_id));
+            result.close_requested = true;
         } else {
             result.open_requested = true;
         }
@@ -1284,14 +1300,11 @@ fn nav_search_widget(
             // TextEdit's font box sits a few pixels beneath the widget centre;
             // bias its slot upward so glyphs line up optically with the icons.
             let text_rect = Rect::from_min_max(
-                Pos2::new(text_left, rect.top() + 2.0),
-                Pos2::new(text_right, rect.bottom() - 8.0),
+                Pos2::new(text_left, rect.top() + 2.5),
+                Pos2::new(text_right, rect.bottom() - 7.5),
             );
-            ui.scope_builder(
-                UiBuilder::new()
-                    .max_rect(text_rect)
-                    .layout(Layout::left_to_right(Align::Center)),
-                |ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(text_rect), |ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let edit = egui::TextEdit::singleline(query)
                         .id(input_id)
                         .frame(
@@ -1309,6 +1322,8 @@ fn nav_search_widget(
                         ))
                         .font(theme::body_font(15.0))
                         .text_color(Color32::WHITE)
+                        .align(Align2::LEFT_CENTER)
+                        .min_size(Vec2::new(0.0, 26.0))
                         .desired_width(f32::INFINITY);
                     let resp = ui.add(edit);
                     if resp.changed() {
@@ -1322,8 +1337,8 @@ fn nav_search_widget(
                         ctx.memory_mut(|m| m.surrender_focus(input_id));
                         result.close_requested = true;
                     }
-                },
-            );
+                });
+            });
         }
         if !query.is_empty() && total_w > 150.0 {
             let close_rect = Rect::from_center_size(
@@ -1395,7 +1410,13 @@ fn nav_search_widget(
             }
         }
         if let Some(pos) = pointer {
-            if ctx.input(|i| i.pointer.any_click()) && !rect.contains(pos) {
+            // Only collapse on an outside click while the field is empty, so
+            // clicking result filters, posters or the history menu during an
+            // active search never wipes the query. Esc or the icon closes it.
+            if ctx.input(|i| i.pointer.any_click())
+                && !rect.contains(pos)
+                && query.trim().is_empty()
+            {
                 ctx.memory_mut(|m| m.surrender_focus(input_id));
                 result.close_requested = true;
             }
