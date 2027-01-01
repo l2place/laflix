@@ -273,26 +273,10 @@ function Nav() {
   );
 }
 
-function useCounters() {
-  const [visitors, setVisitors] = useState<number | null>(null);
+function useInstallCount(): number | null {
   const [installs, setInstalls] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
-    // One hit per browser; refreshes read the running total instead of inflating it.
-    let seen = false;
-    try { seen = localStorage.getItem('laflix.site.seen') === '1'; } catch { seen = false; }
-    const ns = 'l2place-laflix';
-    const key = 'site-visitors';
-    fetch(`https://abacus.jasoncameron.dev/${seen ? 'get' : 'hit'}/${ns}/${key}`, { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((d) => {
-        if (cancelled) return;
-        const v = Number(d?.value);
-        if (Number.isFinite(v)) setVisitors(v);
-        if (!seen) { try { localStorage.setItem('laflix.site.seen', '1'); } catch { /* private mode */ } }
-      })
-      .catch(() => undefined);
-
     (async () => {
       try {
         const res = await fetch('https://api.github.com/repos/l2place/laflix/releases?per_page=100', { cache: 'no-store' });
@@ -314,25 +298,24 @@ function useCounters() {
     })();
     return () => { cancelled = true; };
   }, []);
-  return { visitors, installs };
+  return installs;
 }
 
-function CounterPill({ icon: Icon, value, label, hint }: { icon: typeof Eye; value: number | null; label: string; hint: string }) {
-  const text = value === 1 ? label.replace(/s$/, '') : label;
+function InstallPill({ value }: { value: number | null }) {
   return (
     <span
-      title={hint}
+      title="Total downloads of LAFLIX release assets on GitHub."
       className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-2 text-[0.8rem] text-muted transition-colors duration-200 hover:border-white/20 hover:bg-white/[0.07]"
     >
-      <Icon size={14} className="text-[#ff6b73]" />
+      <Download size={14} className="text-[#ff6b73]" />
       <span className="font-semibold tabular-nums text-white">{value === null ? '···' : value.toLocaleString('en-US')}</span>
-      {text}
+      {value === 1 ? 'install' : 'installs'}
     </span>
   );
 }
 
 function Hero() {
-  const { visitors, installs } = useCounters();
+  const installs = useInstallCount();
   return (
     <section id="home" className="relative overflow-hidden pb-16 pt-[118px] sm:pt-[140px] lg:pb-24">
       <div className="pointer-events-none absolute inset-0 -z-10">
@@ -373,8 +356,7 @@ function Hero() {
             ))}
           </div>
           <div className="mt-6 flex flex-wrap items-center gap-2.5">
-            <CounterPill icon={Eye} value={visitors} label="visitors" hint="Unique visits counted by the free Abacus counter — no cookies, no analytics." />
-            <CounterPill icon={Download} value={installs} label="installs" hint="Total downloads of LAFLIX release assets on GitHub." />
+            <InstallPill value={installs} />
             <span className="ml-1 hidden items-center gap-1.5 text-[0.72rem] text-dim sm:inline-flex">
               <span className="h-1.5 w-1.5 rounded-full bg-accent" /> live from GitHub
             </span>
