@@ -6,8 +6,8 @@ use eframe::egui::{
 };
 
 use crate::app::{
-    meta_key, AnnotatedStream, DetailsState, ImageKind, LaflixApp, LoadState, PlaybackTarget,
-    StreamFilter, StreamSort,
+    is_episodic_type, meta_key, AnnotatedStream, DetailsState, ImageKind, LaflixApp, LoadState,
+    PlaybackTarget, StreamFilter, StreamSort,
 };
 use crate::theme;
 use crate::ui::widgets::{self, Icon, RoundStyle};
@@ -53,9 +53,10 @@ impl LaflixApp {
         }
         // Prefetch thumbnails for the episode list that is about to be shown.
         if let LoadState::Ready(meta) = &meta_state {
-            if details.media_type == "series" {
+            if is_episodic_type(&details.media_type) {
                 let seasons: Vec<u32> = {
-                    let mut s: Vec<u32> = meta.videos.iter().filter_map(|v| v.season).collect();
+                    let mut s: Vec<u32> =
+                        meta.videos.iter().map(|v| v.season.unwrap_or(1)).collect();
                     s.sort_unstable();
                     s.dedup();
                     s
@@ -68,7 +69,7 @@ impl LaflixApp {
                     for video in meta
                         .videos
                         .iter()
-                        .filter(|v| v.season == Some(season))
+                        .filter(|v| v.season.unwrap_or(1) == season)
                         .take(24)
                     {
                         if let Some(url) = &video.thumbnail {
@@ -208,7 +209,7 @@ impl LaflixApp {
                 }
                 ModalAction::Play => {
                     if let Some(details) = self.details.as_mut() {
-                        if details.media_type == "series" && details.episode_id.is_none() {
+                        if is_episodic_type(&details.media_type) && details.episode_id.is_none() {
                             continue;
                         }
                         details.streams_open = true;
@@ -224,7 +225,7 @@ impl LaflixApp {
                         LoadState::Ready(meta) => meta
                             .videos
                             .iter()
-                            .filter(|video| video.season == Some(season))
+                            .filter(|video| video.season.unwrap_or(1) == season)
                             .min_by_key(|video| video.episode.unwrap_or(u32::MAX))
                             .map(|video| video.id.clone()),
                         _ => None,
@@ -243,7 +244,7 @@ impl LaflixApp {
                             .videos
                             .iter()
                             .find(|video| video.id == episode_id)
-                            .and_then(|video| video.season),
+                            .map(|video| video.season.unwrap_or(1)),
                         _ => None,
                     };
                     if let Some(details) = self.details.as_mut() {
@@ -515,10 +516,10 @@ impl LaflixApp {
                 .inner_margin(Margin::symmetric(8, 4))
                 .show(ui, |ui| {
                     ui.label(
-                        RichText::new(if details.media_type == "series" {
-                            "SERIES"
-                        } else {
-                            "FILM"
+                        RichText::new(match details.media_type.as_str() {
+                            "series" => "SERIES",
+                            "anime" => "ANIME",
+                            _ => "FILM",
                         })
                         .font(theme::body_font(11.0))
                         .color(theme::GREEN),
@@ -609,7 +610,7 @@ impl LaflixApp {
         });
         ui.add_space(18.0);
 
-        if details.media_type == "series" && !meta.videos.is_empty() {
+        if is_episodic_type(&details.media_type) && !meta.videos.is_empty() {
             self.modal_episodes(ui, details, meta, textures, actions);
         }
         ui.add_space(8.0);
@@ -631,7 +632,7 @@ impl LaflixApp {
         textures: &HashMap<String, TextureHandle>,
         actions: &mut Vec<ModalAction>,
     ) {
-        let mut seasons: Vec<u32> = meta.videos.iter().filter_map(|v| v.season).collect();
+        let mut seasons: Vec<u32> = meta.videos.iter().map(|v| v.season.unwrap_or(1)).collect();
         seasons.sort_unstable();
         seasons.dedup();
         let current_season = details
@@ -642,7 +643,7 @@ impl LaflixApp {
                     .episode_id
                     .as_deref()
                     .and_then(|id| meta.videos.iter().find(|v| v.id == id))
-                    .and_then(|v| v.season)
+                    .map(|v| v.season.unwrap_or(1))
             })
             .or_else(|| seasons.first().copied());
 
@@ -690,7 +691,7 @@ impl LaflixApp {
         let mut episodes: Vec<&Video> = meta
             .videos
             .iter()
-            .filter(|video| video.season == Some(season))
+            .filter(|video| video.season.unwrap_or(1) == season)
             .collect();
         episodes.sort_by_key(|video| video.episode.unwrap_or(u32::MAX));
 
@@ -832,7 +833,7 @@ impl LaflixApp {
         if !details.streams_open {
             return;
         }
-        let Some(target) = (if details.media_type == "series" {
+        let Some(target) = (if is_episodic_type(&details.media_type) {
             details.episode_id.clone()
         } else {
             Some(details.id.clone())
@@ -851,7 +852,7 @@ impl LaflixApp {
                 .font(theme::body_font(19.0))
                 .color(Color32::WHITE),
         );
-        let subtitle = if details.media_type == "series" {
+        let subtitle = if is_episodic_type(&details.media_type) {
             let video = match meta_state {
                 LoadState::Ready(meta) => meta.videos.iter().find(|v| v.id == target),
                 _ => None,
@@ -1103,13 +1104,14 @@ impl LaflixApp {
                             if widgets::light_button(ui, "Play", false, Some(Icon::Play)) {
                                 let title = {
                                     let base = list_item.name.clone();
-                                    if details.media_type == "series" {
+                                    if is_episodic_type(&details.media_type) {
                                         if let LoadState::Ready(meta) = meta_state {
                                             if let Some(video) = meta.videos.iter().find(|v| {
                                                 Some(v.id.as_str()) == details.episode_id.as_deref()
                                             }) {
                                                 let label = match (video.season, video.episode) {
                                                     (Some(s), Some(e)) => format!("S{s}E{e}"),
+                                                    (None, Some(e)) => format!("E{e}"),
                                                     _ => String::new(),
                                                 };
                                                 let ep_title =
@@ -1138,17 +1140,17 @@ impl LaflixApp {
                                     addon_name: entry.addon_name.clone(),
                                     seeders: stream.seeders(),
                                     file_size: stream.file_size_label(),
-                                    series_id: if details.media_type == "series" {
+                                    series_id: if is_episodic_type(&details.media_type) {
                                         Some(details.id.clone())
                                     } else {
                                         None
                                     },
-                                    series_name: if details.media_type == "series" {
+                                    series_name: if is_episodic_type(&details.media_type) {
                                         Some(list_item.name.clone())
                                     } else {
                                         None
                                     },
-                                    episode_id: if details.media_type == "series" {
+                                    episode_id: if is_episodic_type(&details.media_type) {
                                         details.episode_id.clone()
                                     } else {
                                         None

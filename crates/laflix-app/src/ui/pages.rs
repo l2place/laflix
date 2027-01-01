@@ -747,7 +747,7 @@ impl LaflixApp {
                         .search
                         .results
                         .iter()
-                        .filter(|(_, item)| kind.matches(&item.media_type))
+                        .filter(|(_, item)| kind.matches(item))
                         .map(|(_, item)| item.clone())
                         .collect();
                     if items.is_empty() {
@@ -1519,7 +1519,7 @@ impl LaflixApp {
                 ui.add_space(22.0);
                 section_heading(ui, "Featured picks", None);
                 let columns =
-                    (((ui.available_width() + 16.0) / 300.0).floor() as usize).clamp(1, 3);
+                    (((ui.available_width() + 16.0) / 300.0).floor() as usize).clamp(1, 4);
                 let card_w = ((ui.available_width() - 16.0 * (columns.saturating_sub(1)) as f32)
                     / columns as f32
                     - 36.0)
