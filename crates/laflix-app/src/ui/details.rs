@@ -27,6 +27,7 @@ enum ModalAction {
     ScrollDone,
     SetStreamFilter(StreamFilter),
     SetStreamSort(StreamSort),
+    ShowAllStreams,
 }
 
 impl LaflixApp {
@@ -233,6 +234,7 @@ impl LaflixApp {
                         details.episode_id = first_episode;
                         details.streams_open = true;
                         details.scroll_to_sources = true;
+                        details.stream_show_all = false;
                     }
                 }
                 ModalAction::SelectEpisode(episode_id) => {
@@ -251,6 +253,7 @@ impl LaflixApp {
                         }
                         details.streams_open = true;
                         details.scroll_to_sources = true;
+                        details.stream_show_all = false;
                     }
                 }
                 ModalAction::RetryStreams(target) => {
@@ -269,11 +272,18 @@ impl LaflixApp {
                 ModalAction::SetStreamFilter(filter) => {
                     if let Some(details) = self.details.as_mut() {
                         details.stream_filter = filter;
+                        details.stream_show_all = false;
                     }
                 }
                 ModalAction::SetStreamSort(sort) => {
                     if let Some(details) = self.details.as_mut() {
                         details.stream_sort = sort;
+                        details.stream_show_all = false;
+                    }
+                }
+                ModalAction::ShowAllStreams => {
+                    if let Some(details) = self.details.as_mut() {
+                        details.stream_show_all = true;
                     }
                 }
             }
@@ -948,10 +958,30 @@ impl LaflixApp {
                             .color(theme::MUTED),
                     );
                 } else {
-                    for (index, entry) in entries.into_iter().enumerate() {
+                    // Rendering hundreds of immediate-mode rows every frame
+                    // stalls the UI; show the first page instantly and let the
+                    // user expand the rest on demand.
+                    let total = entries.len();
+                    let visible = if details.stream_show_all {
+                        total
+                    } else {
+                        total.min(40)
+                    };
+                    for (index, entry) in entries.into_iter().take(visible).enumerate() {
                         self.modal_stream_row(
                             ui, details, meta_state, list_item, entry, index, actions,
                         );
+                        ui.add_space(8.0);
+                    }
+                    if !details.stream_show_all && total > visible {
+                        if widgets::glass_button(
+                            ui,
+                            &format!("Show all {total} sources"),
+                            false,
+                            Some(Icon::ChevronRight),
+                        ) {
+                            actions.push(ModalAction::ShowAllStreams);
+                        }
                         ui.add_space(8.0);
                     }
                 }
@@ -1061,7 +1091,15 @@ impl LaflixApp {
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(url) = &stream.url {
+                        let blocked = stream
+                            .description
+                            .as_deref()
+                            .map(|d| d.contains("blocked by LAFLIX"))
+                            .unwrap_or(false);
+                        let torrent =
+                            !blocked && stream.url.is_none() && stream.info_hash.is_some();
+                        let playable = !blocked && (stream.url.is_some() || torrent);
+                        if playable {
                             if widgets::light_button(ui, "Play", false, Some(Icon::Play)) {
                                 let title = {
                                     let base = list_item.name.clone();
@@ -1092,7 +1130,7 @@ impl LaflixApp {
                                     }
                                 };
                                 actions.push(ModalAction::PlayStream(Box::new(PlaybackTarget {
-                                    url: url.clone(),
+                                    url: stream.url.clone().unwrap_or_default(),
                                     title,
                                     media_type: details.media_type.clone(),
                                     media_id: details.id.clone(),
@@ -1115,18 +1153,21 @@ impl LaflixApp {
                                     } else {
                                         None
                                     },
+                                    torrent_hash: if torrent {
+                                        stream.info_hash.clone()
+                                    } else {
+                                        None
+                                    },
+                                    torrent_file_index: if torrent {
+                                        stream.file_idx
+                                    } else {
+                                        None
+                                    },
                                 })));
                             }
                         } else {
-                            let label = if stream
-                                .description
-                                .as_deref()
-                                .map(|d| d.contains("blocked by LAFLIX"))
-                                .unwrap_or(false)
-                            {
+                            let label = if blocked {
                                 "Blocked"
-                            } else if stream.info_hash.is_some() {
-                                "Torrent engine pending"
                             } else if stream.external_url.is_some() {
                                 "External only"
                             } else {

@@ -73,7 +73,18 @@ pub(crate) fn center_window_on_primary_monitor(cc: &eframe::CreationContext<'_>)
             cy: i32,
             flags: u32,
         ) -> i32;
+        fn DwmSetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            attribute: u32,
+            value: *const core::ffi::c_void,
+            size: u32,
+        ) -> i32;
     }
+
+    // DWMWA_BORDER_COLOR with DWMWA_COLOR_NONE removes the DWM frame line on
+    // borderless windows (Windows 11+; harmless failure on older builds).
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 
     const SPI_GETWORKAREA: u32 = 0x0030;
     const SWP_NOSIZE: u32 = 0x0001;
@@ -125,11 +136,34 @@ pub(crate) fn center_window_on_primary_monitor(cc: &eframe::CreationContext<'_>)
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &DWMWA_COLOR_NONE as *const u32 as *const core::ffi::c_void,
+            4,
+        );
     }
 }
 
 #[cfg(not(windows))]
 pub(crate) fn center_window_on_primary_monitor(_cc: &eframe::CreationContext<'_>) {}
+
+#[cfg(windows)]
+pub(crate) fn window_hwnd(cc: &eframe::CreationContext<'_>) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle() {
+        Ok(handle) => match handle.as_raw() {
+            RawWindowHandle::Win32(win32) => win32.hwnd.get(),
+            _ => 0,
+        },
+        Err(_) => 0,
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn window_hwnd(_cc: &eframe::CreationContext<'_>) -> isize {
+    0
+}
 
 fn main() -> eframe::Result {
     register_app_user_model_id();
@@ -143,6 +177,7 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("LAFLIX")
         .with_app_id(APP_USER_MODEL_ID)
+        .with_decorations(false)
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([1060.0, 680.0]);
     if let Some(icon) = window_icon() {

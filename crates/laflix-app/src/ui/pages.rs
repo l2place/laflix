@@ -5,7 +5,7 @@ use eframe::egui::{
 
 use crate::app::{
     catalog_key, filter_browser_addons, AnnotatedStream, BrowserFilter, CatalogOption,
-    CategorySort, ImageKind, LaflixApp, LibraryTab, LoadState, Page, SearchKind,
+    CategoryMenu, CategorySort, ImageKind, LaflixApp, LibraryTab, LoadState, Page, SearchKind,
 };
 use crate::theme;
 use crate::ui::home::paint_grid;
@@ -121,19 +121,10 @@ impl LaflixApp {
                     "Discover",
                     "Every catalog from every add-on you have enabled.",
                 );
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                    for (index, option) in options.iter().enumerate() {
-                        let active = index == selected_idx;
-                        let (rect, response) =
-                            tab_chip(ui, &option.label, &option.type_label, active);
-                        let _ = rect;
-                        if response.clicked() {
-                            new_selected = Some(index);
-                        }
-                    }
-                });
+                ui.add_space(4.0);
+                if let Some(index) = discover_tab_row(ui, &options, selected_idx) {
+                    new_selected = Some(index);
+                }
                 let (line, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
                 ui.painter()
@@ -260,7 +251,6 @@ impl LaflixApp {
         let current_genre = self.categories.genre.clone();
         let current_sort = self.categories.sort;
         let genre_required = selected.genre_required;
-        let searchable = selected.searchable;
         let paginated = selected.paginated;
         let genres = selected.genres.clone();
         let loading = self.categories.loading;
@@ -277,19 +267,16 @@ impl LaflixApp {
         let mut new_catalog: Option<String> = None;
         let mut new_genre: Option<String> = None;
         let mut new_sort: Option<CategorySort> = None;
-        let mut query_changed = false;
         let mut clear_filters = false;
         let mut retry = false;
         let mut load_more = false;
         let mut clicked: Option<MetaPreview> = None;
+        let mut swallow_click = false;
         let textures = &self.textures;
         let category_items = &self.categories.items;
-        let category_query = &mut self.categories.query;
         let category_genre = &mut self.categories.genre;
         let filters_hidden_ref = &mut self.categories.filters_hidden;
-        let catalog_open_ref = &mut self.categories.catalog_open;
-        let genre_open_ref = &mut self.categories.genre_open;
-        let sort_open_ref = &mut self.categories.sort_open;
+        let open_menu_ref = &mut self.categories.open_menu;
 
         page_scaffold(
             ui,
@@ -305,18 +292,6 @@ impl LaflixApp {
                     "Every catalog, genre and year from all of your add-ons — browse, filter, sort and keep loading.",
                 );
 
-                // Search within the current catalog.
-                let search_changed = widgets::search_field(
-                    ui,
-                    category_query,
-                    ui.available_width(),
-                    "category-search",
-                );
-                if search_changed {
-                    query_changed = true;
-                }
-                ui.add_space(10.0);
-
                 // Content type pills on the left, filter controls on the right.
                 let default_genre = if genre_required {
                     genres.first().cloned().unwrap_or_default()
@@ -324,10 +299,9 @@ impl LaflixApp {
                     String::new()
                 };
                 let genre_is_custom = *category_genre != default_genre && !genres.is_empty();
-                let has_query = !category_query.trim().is_empty();
                 let panel_active = usize::from(genre_is_custom)
                     + usize::from(current_sort != CategorySort::Default);
-                let any_active = panel_active > 0 || has_query;
+                let any_active = panel_active > 0;
                 let hiding = *filters_hidden_ref;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
@@ -347,147 +321,147 @@ impl LaflixApp {
                     });
                 });
 
-                // Collapsible filter panel: Catalog, Genre/Year, Sort.
+                // Filter selects — Catalog, Genre/Year and Sort each open a dropdown list.
                 if !hiding {
                     ui.add_space(12.0);
+                    let mut menu_state = *open_menu_ref;
+                    let mut opened_fresh = false;
+                    let mut cat_rect: Option<Rect> = None;
+                    let mut genre_rect: Option<Rect> = None;
+                    let mut sort_rect: Option<Rect> = None;
                     Frame::new()
                         .fill(Color32::from_rgb(21, 21, 21))
                         .stroke(Stroke::new(1.0, theme::alpha(Color32::WHITE, 0.08)))
                         .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(14, 8))
+                        .inner_margin(Margin::symmetric(14, 12))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-
-                            let catalog_summary =
-                                format!("{} · {}", selected.label, selected.type_label);
-                            if filter_section_header(
-                                ui,
-                                "category-section-catalog",
-                                "Catalog",
-                                &catalog_summary,
-                                *catalog_open_ref,
-                            ) {
-                                *catalog_open_ref = !*catalog_open_ref;
-                            }
-                            if *catalog_open_ref {
-                                ui.add_space(4.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                                    for option in &options {
-                                        if catalog_card(ui, option, option.key == selected_key) {
-                                            new_catalog = Some(option.key.clone());
-                                        }
-                                    }
-                                });
-                                ui.add_space(10.0);
-                            }
-
-                            if !genres.is_empty() {
-                                filter_section_divider(ui);
-                                let genre_title = if genres_are_years { "Year" } else { "Genre" };
-                                let genre_summary = if current_genre.is_empty() {
-                                    "All".to_string()
-                                } else if genres_are_years {
-                                    format!("{genre_title} · {}", current_genre)
-                                } else {
-                                    current_genre.clone()
-                                };
-                                if filter_section_header(
+                            let gap = 10.0;
+                            let slots: f32 = if genres.is_empty() { 2.0 } else { 3.0 };
+                            let select_w =
+                                ((ui.available_width() - gap * (slots - 1.0)) / slots).floor();
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(gap, 0.0);
+                                let cat_res = filter_select(
                                     ui,
-                                    "category-section-genre",
-                                    genre_title,
-                                    &genre_summary,
-                                    *genre_open_ref,
-                                ) {
-                                    *genre_open_ref = !*genre_open_ref;
-                                }
-                                if *genre_open_ref {
-                                    ui.add_space(6.0);
-                                    if genres.len() > 24 {
-                                        ScrollArea::horizontal()
-                                            .id_salt("category-genre-scroll")
-                                            .auto_shrink([false, true])
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing =
-                                                        Vec2::new(6.0, 6.0);
-                                                    for (index, genre) in genres.iter().enumerate()
-                                                    {
-                                                        let active = if genre_required {
-                                                            if current_genre.is_empty() {
-                                                                index == 0
-                                                            } else {
-                                                                current_genre == *genre
-                                                            }
-                                                        } else {
-                                                            current_genre == *genre
-                                                        };
-                                                        if widgets::choice_chip(ui, genre, active) {
-                                                            new_genre = Some(genre.clone());
-                                                        }
-                                                    }
-                                                });
-                                            });
+                                    "category-select-catalog",
+                                    "Catalog",
+                                    &format!("{} · {}", selected.label, selected.type_label),
+                                    select_w,
+                                    menu_state == Some(CategoryMenu::Catalog),
+                                );
+                                cat_rect = Some(cat_res.rect);
+                                if cat_res.clicked() {
+                                    menu_state = if menu_state == Some(CategoryMenu::Catalog) {
+                                        None
                                     } else {
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                                            if !genre_required
-                                                && widgets::choice_chip(
-                                                    ui,
-                                                    "All",
-                                                    current_genre.is_empty(),
-                                                )
-                                            {
-                                                new_genre = Some(String::new());
-                                            }
-                                            for (index, genre) in genres.iter().enumerate() {
-                                                let active = if genre_required {
-                                                    if current_genre.is_empty() {
-                                                        index == 0
-                                                    } else {
-                                                        current_genre == *genre
-                                                    }
-                                                } else {
-                                                    current_genre == *genre
-                                                };
-                                                if widgets::choice_chip(ui, genre, active) {
-                                                    new_genre = Some(genre.clone());
-                                                }
-                                            }
-                                        });
+                                        Some(CategoryMenu::Catalog)
+                                    };
+                                    opened_fresh = menu_state.is_some();
+                                }
+                                if !genres.is_empty() {
+                                    let genre_title =
+                                        if genres_are_years { "Year" } else { "Genre" };
+                                    let genre_value = if current_genre.is_empty() {
+                                        "All".to_string()
+                                    } else {
+                                        current_genre.clone()
+                                    };
+                                    let genre_res = filter_select(
+                                        ui,
+                                        "category-select-genre",
+                                        genre_title,
+                                        &genre_value,
+                                        select_w,
+                                        menu_state == Some(CategoryMenu::Genre),
+                                    );
+                                    genre_rect = Some(genre_res.rect);
+                                    if genre_res.clicked() {
+                                        menu_state = if menu_state == Some(CategoryMenu::Genre) {
+                                            None
+                                        } else {
+                                            Some(CategoryMenu::Genre)
+                                        };
+                                        opened_fresh = menu_state.is_some();
                                     }
-                                    ui.add_space(10.0);
+                                }
+                                let sort_res = filter_select(
+                                    ui,
+                                    "category-select-sort",
+                                    "Sort",
+                                    current_sort.label(),
+                                    select_w,
+                                    menu_state == Some(CategoryMenu::Sort),
+                                );
+                                sort_rect = Some(sort_res.rect);
+                                if sort_res.clicked() {
+                                    menu_state = if menu_state == Some(CategoryMenu::Sort) {
+                                        None
+                                    } else {
+                                        Some(CategoryMenu::Sort)
+                                    };
+                                    opened_fresh = menu_state.is_some();
+                                }
+                            });
+                        });
+
+                    if let Some(menu) = menu_state {
+                        let trigger_rect = match menu {
+                            CategoryMenu::Catalog => cat_rect,
+                            CategoryMenu::Genre => genre_rect,
+                            CategoryMenu::Sort => sort_rect,
+                        };
+                        if let Some(anchor) = trigger_rect {
+                            let result = filter_menu_popup(
+                                ctx,
+                                anchor,
+                                menu,
+                                &options,
+                                &genres,
+                                &selected_key,
+                                &current_genre,
+                                genre_required,
+                                current_sort,
+                                opened_fresh,
+                            );
+                            match result.selection {
+                                FilterMenuSelection::None => {}
+                                FilterMenuSelection::Catalog(key) => {
+                                    new_catalog = Some(key);
+                                    menu_state = None;
+                                }
+                                FilterMenuSelection::Genre(genre) => {
+                                    new_genre = Some(genre);
+                                    menu_state = None;
+                                }
+                                FilterMenuSelection::Sort(sort) => {
+                                    new_sort = Some(sort);
+                                    menu_state = None;
                                 }
                             }
-
-                            filter_section_divider(ui);
-                            if filter_section_header(
-                                ui,
-                                "category-section-sort",
-                                "Sort",
-                                current_sort.label(),
-                                *sort_open_ref,
-                            ) {
-                                *sort_open_ref = !*sort_open_ref;
-                            }
-                            if *sort_open_ref {
-                                ui.add_space(6.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                                    for sort in CategorySort::ALL {
-                                        if widgets::choice_chip(
-                                            ui,
-                                            sort.label(),
-                                            current_sort == sort,
-                                        ) {
-                                            new_sort = Some(sort);
-                                        }
-                                    }
+                            let pointer = ui.input(|i| i.pointer.interact_pos());
+                            let trigger_rects = [cat_rect, genre_rect, sort_rect];
+                            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                menu_state = None;
+                            } else if ui.input(|i| i.pointer.any_click()) {
+                                let inside_popup =
+                                    pointer.is_some_and(|pos| result.popup_rect.contains(pos));
+                                let inside_trigger = pointer.is_some_and(|pos| {
+                                    trigger_rects
+                                        .into_iter()
+                                        .flatten()
+                                        .any(|rect| rect.contains(pos))
                                 });
-                                ui.add_space(10.0);
+                                if !inside_popup && !inside_trigger {
+                                    menu_state = None;
+                                    swallow_click = true;
+                                }
                             }
-                        });
+                        }
+                    }
+                    *open_menu_ref = menu_state;
+                } else {
+                    *open_menu_ref = None;
                 }
                 // Divider + result meta
                 ui.add_space(12.0);
@@ -537,13 +511,6 @@ impl LaflixApp {
                                 .color(theme::MUTED),
                         );
                     }
-                    if !searchable {
-                        ui.label(
-                            RichText::new("Search filters the loaded results")
-                                .font(theme::body_font(12.0))
-                                .color(theme::DIM),
-                        );
-                    }
                 });
                 ui.add_space(12.0);
 
@@ -565,12 +532,10 @@ impl LaflixApp {
                         ui,
                         ctx,
                         "No titles found",
-                        "Try another genre, year, or clear the search.",
+                        "Try another genre, year, or catalog.",
                     );
                 } else {
-                    let query_now = category_query.clone();
-                    let display =
-                        sorted_category_items(category_items, &query_now, searchable, current_sort);
+                    let display = sorted_category_items(category_items, "", true, current_sort);
                     let sort_tag = match current_sort {
                         CategorySort::Default => "default",
                         CategorySort::Rating => "rating",
@@ -578,8 +543,8 @@ impl LaflixApp {
                         CategorySort::Name => "name",
                     };
                     let grid_key = format!(
-                        "categories-{}-{}-{}-{}",
-                        selected_key, category_genre, sort_tag, query_now
+                        "categories-{}-{}-{}",
+                        selected_key, category_genre, sort_tag
                     );
                     if display.is_empty() {
                         empty_state_simple(
@@ -648,10 +613,6 @@ impl LaflixApp {
         if let Some(sort) = new_sort {
             self.categories.sort = sort;
         }
-        if query_changed && searchable {
-            self.categories.query_dirty = true;
-            self.categories.query_changed_at = now;
-        }
         if clear_filters {
             self.categories.query.clear();
             self.categories.query_dirty = false;
@@ -675,13 +636,15 @@ impl LaflixApp {
             self.request_category_page(ctx, true);
         }
         if let Some(item) = clicked {
-            self.open_details(ctx, item, false);
+            // A click that dismisses an open dropdown should not also open a title.
+            if !swallow_click {
+                self.open_details(ctx, item, false);
+            }
         }
     }
 
     pub(crate) fn view_search(&mut self, ui: &mut Ui, ctx: &egui::Context, now: f64, _dt: f32) {
         let mut clicked: Option<MetaPreview> = None;
-        let mut changed_query = false;
         let mut new_kind: Option<SearchKind> = None;
         page_scaffold(
             ui,
@@ -691,17 +654,12 @@ impl LaflixApp {
             self.page_nonce,
             "search",
             |ui| {
-                page_header(ui, "Search", "Find movies and series across your add-ons.");
-                let changed = widgets::search_field(
+                page_header(
                     ui,
-                    &mut self.search.query,
-                    ui.available_width(),
-                    "main-search",
+                    "Search",
+                    "Type in the top search bar to search across every add-on.",
                 );
-                if changed {
-                    changed_query = true;
-                }
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                     for kind in SearchKind::ALL {
@@ -735,7 +693,7 @@ impl LaflixApp {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(
-                                "Search across every catalog add-on that supports search.",
+                                "Use the search bar in the top bar — results appear here as you type.",
                             )
                             .font(theme::body_font(14.0))
                             .color(theme::MUTED),
@@ -814,11 +772,6 @@ impl LaflixApp {
         );
         if let Some(kind) = new_kind {
             self.search.kind = kind;
-        }
-        if changed_query {
-            self.search.dirty = true;
-            self.search.changed_at = now;
-            self.poll_search(ctx);
         }
         if let Some(item) = clicked {
             self.open_details(ctx, item, false);
@@ -1695,22 +1648,30 @@ impl LaflixApp {
                 // Playback
                 settings_panel(ui, "Playback", |ui| {
                     let mut skip = self.settings.skip_seconds as f32;
-                    let value_w = 52.0;
-                    let label_w = ui.available_width() - 250.0 - value_w - 36.0;
+                    let label_w = (ui.available_width() - 300.0).max(200.0);
                     setting_row(
                         ui,
                         label_w,
                         "Skip forward / back",
-                        "Used by the player's skip buttons and arrow keys.",
+                        "Used by the player's skip buttons and arrow keys (1–60 s).",
                         |ui| {
-                            if widgets::red_slider(ui, &mut skip, 1.0..=120.0, 220.0) {
-                                self.settings.skip_seconds = (skip.round() as u32).clamp(1, 120);
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if widgets::red_slider(ui, &mut skip, 1.0..=60.0, 200.0) {
+                                self.settings.skip_seconds = (skip.round() as u32).clamp(1, 60);
                             }
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(format!("{}s", self.settings.skip_seconds))
+                                RichText::new("s")
                                     .font(theme::body_font(13.0))
-                                    .color(Color32::from_rgb(208, 208, 208)),
+                                    .color(Color32::from_rgb(180, 180, 180)),
+                            );
+                            let _ = widgets::number_input(
+                                ui,
+                                "setting-skip-seconds",
+                                &mut self.settings.skip_seconds,
+                                1,
+                                60,
+                                36.0,
                             );
                         },
                     );
@@ -1719,17 +1680,26 @@ impl LaflixApp {
                         ui,
                         label_w,
                         "Long skip",
-                        "For bigger jumps when you know where you are going.",
+                        "For bigger jumps when you know where you are going (1–60 s).",
                         |ui| {
-                            if widgets::red_slider(ui, &mut long_skip, 5.0..=600.0, 220.0) {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if widgets::red_slider(ui, &mut long_skip, 1.0..=60.0, 200.0) {
                                 self.settings.skip_long_seconds =
-                                    (long_skip.round() as u32).clamp(5, 600);
+                                    (long_skip.round() as u32).clamp(1, 60);
                             }
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(format!("{}s", self.settings.skip_long_seconds))
+                                RichText::new("s")
                                     .font(theme::body_font(13.0))
-                                    .color(Color32::from_rgb(208, 208, 208)),
+                                    .color(Color32::from_rgb(180, 180, 180)),
+                            );
+                            let _ = widgets::number_input(
+                                ui,
+                                "setting-skip-long",
+                                &mut self.settings.skip_long_seconds,
+                                1,
+                                60,
+                                36.0,
                             );
                         },
                     );
@@ -2004,73 +1974,6 @@ impl LaflixApp {
     }
 }
 
-fn catalog_card(ui: &mut Ui, option: &CatalogOption, active: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(224.0, 64.0), Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("h"), response.hovered(), 0.14);
-    let bg = if active {
-        Color32::from_rgb(38, 38, 38)
-    } else {
-        theme::mix(
-            Color32::from_rgb(23, 23, 23),
-            Color32::from_rgb(33, 33, 33),
-            hover,
-        )
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(6), bg);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(6),
-        Stroke::new(
-            1.0,
-            if active {
-                theme::alpha(Color32::WHITE, 0.55)
-            } else {
-                theme::alpha(Color32::WHITE, 0.08 + 0.1 * hover)
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    if active {
-        painter.rect_filled(
-            Rect::from_min_size(
-                Pos2::new(rect.left() + 12.0, rect.bottom() - 3.0),
-                Vec2::new(rect.width() - 24.0, 3.0),
-            ),
-            CornerRadius::same(2),
-            theme::ACCENT,
-        );
-    }
-    painter.text(
-        Pos2::new(rect.left() + 14.0, rect.top() + 22.0),
-        Align2::LEFT_CENTER,
-        theme::truncate(&option.label, 26),
-        theme::body_font(15.0),
-        if active {
-            Color32::WHITE
-        } else {
-            theme::mix(Color32::from_rgb(205, 205, 205), Color32::WHITE, hover)
-        },
-    );
-    painter.text(
-        Pos2::new(rect.left() + 14.0, rect.top() + 44.0),
-        Align2::LEFT_CENTER,
-        format!(
-            "{} · {}",
-            theme::truncate(&option.addon_name, 14),
-            option.type_label
-        ),
-        theme::body_font(11.5),
-        theme::MUTED,
-    );
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    response.clicked()
-}
-
 fn paint_filters_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let stroke = Stroke::new(1.6, color);
     for (dy, knob) in [(-0.32f32, 0.22f32), (0.0, -0.26), (0.32, 0.08)] {
@@ -2210,62 +2113,350 @@ fn filter_toggle(ui: &mut Ui, open: bool, active_count: usize) -> bool {
     response.clicked()
 }
 
-fn filter_section_header(
+fn paint_select_chevron(painter: &egui::Painter, center: Pos2, size: f32, up: f32, color: Color32) {
+    let angle = up.clamp(0.0, 1.0) * std::f32::consts::PI;
+    let (sin, cos) = angle.sin_cos();
+    let rotate =
+        |x: f32, y: f32| Pos2::new(center.x + x * cos - y * sin, center.y + x * sin + y * cos);
+    let left = rotate(-0.42 * size, -0.18 * size);
+    let mid = rotate(0.0, 0.24 * size);
+    let right = rotate(0.42 * size, -0.18 * size);
+    let stroke = Stroke::new((size * 0.18).max(1.5), color);
+    painter.line_segment([left, mid], stroke);
+    painter.line_segment([mid, right], stroke);
+}
+
+/// Dropdown trigger for a category filter: label on top, current value below, chevron right.
+fn filter_select(
     ui: &mut Ui,
     id_salt: &str,
-    title: &str,
-    summary: &str,
+    label: &str,
+    value: &str,
+    width: f32,
     open: bool,
-) -> bool {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 52.0), Sense::click());
     let hover =
         ui.ctx()
             .animate_bool_with_time(Id::unique((id_salt, "hov")), response.hovered(), 0.12);
     let t = ui
         .ctx()
         .animate_bool_with_time(Id::unique((id_salt, "open")), open, 0.16);
+    let bg = if open {
+        Color32::from_rgb(38, 38, 38)
+    } else {
+        theme::mix(
+            Color32::from_rgb(26, 26, 26),
+            Color32::from_rgb(34, 34, 34),
+            hover,
+        )
+    };
+    let border = if open {
+        theme::mix(
+            theme::alpha(Color32::WHITE, 0.32),
+            theme::alpha(Color32::WHITE, 0.55),
+            hover,
+        )
+    } else {
+        theme::mix(
+            theme::alpha(Color32::WHITE, 0.10),
+            theme::alpha(Color32::WHITE, 0.30),
+            hover,
+        )
+    };
     let painter = ui.painter();
-    if hover > 0.01 {
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(4),
-            theme::alpha(Color32::WHITE, 0.05 * hover),
-        );
-    }
-    paint_disclosure_chevron(
-        painter,
-        Pos2::new(rect.left() + 12.0, rect.center().y),
-        11.0,
-        t,
-        theme::mix(theme::MUTED, Color32::WHITE, hover),
+    painter.rect_filled(rect, CornerRadius::same(6), bg);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
     );
     painter.text(
-        Pos2::new(rect.left() + 30.0, rect.center().y),
+        Pos2::new(rect.left() + 14.0, rect.top() + 16.0),
         Align2::LEFT_CENTER,
-        title,
-        theme::body_font(14.0),
-        theme::mix(Color32::from_rgb(214, 214, 214), Color32::WHITE, hover),
+        label,
+        theme::body_font(11.0),
+        theme::mix(theme::DIM, Color32::from_rgb(185, 185, 185), hover.max(t)),
     );
-    if !summary.is_empty() {
+    painter.text(
+        Pos2::new(rect.left() + 14.0, rect.top() + 35.0),
+        Align2::LEFT_CENTER,
+        theme::truncate(value, 30),
+        theme::body_font(14.0),
+        Color32::WHITE,
+    );
+    paint_select_chevron(
+        painter,
+        Pos2::new(rect.right() - 18.0, rect.center().y),
+        11.0,
+        t,
+        theme::mix(theme::MUTED, Color32::WHITE, hover.max(t)),
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    response
+}
+
+enum FilterMenuSelection {
+    None,
+    Catalog(String),
+    Genre(String),
+    Sort(CategorySort),
+}
+
+struct FilterMenuResult {
+    selection: FilterMenuSelection,
+    popup_rect: Rect,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn filter_menu_popup(
+    ctx: &egui::Context,
+    anchor: Rect,
+    menu: CategoryMenu,
+    options: &[CatalogOption],
+    genres: &[String],
+    selected_catalog: &str,
+    selected_genre: &str,
+    genre_required: bool,
+    selected_sort: CategorySort,
+    scroll_to_selected: bool,
+) -> FilterMenuResult {
+    let screen = ctx.content_rect();
+    let genre_rows = genres.len() + usize::from(!genre_required);
+    let rows = match menu {
+        CategoryMenu::Catalog => options.len(),
+        CategoryMenu::Genre => genre_rows,
+        CategoryMenu::Sort => CategorySort::ALL.len(),
+    };
+    let row_h = match menu {
+        CategoryMenu::Catalog => 46.0,
+        _ => 36.0,
+    };
+    let width = match menu {
+        CategoryMenu::Catalog => 340.0,
+        CategoryMenu::Genre => anchor.width().clamp(240.0, 360.0),
+        CategoryMenu::Sort => anchor.width().clamp(200.0, 280.0),
+    };
+    let max_list_h = match menu {
+        CategoryMenu::Catalog => 318.0,
+        CategoryMenu::Genre => 342.0,
+        CategoryMenu::Sort => 220.0,
+    };
+    let scrollable = rows as f32 * row_h > max_list_h + 0.5;
+    let gutter = if scrollable { 10.0 } else { 0.0 };
+    let content_h = (rows as f32 * row_h).min(max_list_h);
+    let est_h = content_h + 12.0;
+    let min_x = screen.left() + 8.0;
+    let max_x = (screen.right() - width - 8.0).max(min_x);
+    let x = anchor.left().clamp(min_x, max_x);
+    let below = anchor.bottom() + 6.0;
+    let y = if below + est_h <= screen.bottom() - 8.0 {
+        below
+    } else {
+        (anchor.top() - est_h - 6.0).max(screen.top() + 8.0)
+    };
+    let menu_id = match menu {
+        CategoryMenu::Catalog => "category-menu-catalog",
+        CategoryMenu::Genre => "category-menu-genre",
+        CategoryMenu::Sort => "category-menu-sort",
+    };
+    let mut selection = FilterMenuSelection::None;
+    let area = egui::Area::new(Id::unique(menu_id))
+        .order(egui::Order::Foreground)
+        .fixed_pos(Pos2::new(x, y))
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(Color32::from_rgb(24, 24, 24))
+                .stroke(Stroke::new(1.0, theme::alpha(Color32::WHITE, 0.14)))
+                .corner_radius(CornerRadius::same(8))
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 10],
+                    blur: 32,
+                    spread: 0,
+                    color: Color32::from_black_alpha(175),
+                })
+                .inner_margin(Margin::same(6))
+                .show(ui, |ui| {
+                    ui.set_width(width - 12.0 - gutter);
+                    ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                    let bar_visibility = if scrollable {
+                        egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+                    } else {
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+                    };
+                    ScrollArea::vertical()
+                        .id_salt((menu_id, "scroll"))
+                        .max_height(max_list_h)
+                        .scroll_bar_visibility(bar_visibility)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(width - 12.0 - gutter);
+                            ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                            match menu {
+                                CategoryMenu::Catalog => {
+                                    for option in options {
+                                        let selected = option.key == selected_catalog;
+                                        let subtitle = format!(
+                                            "{} · {}",
+                                            option.addon_name, option.type_label
+                                        );
+                                        if menu_option_row(
+                                            ui,
+                                            &option.label,
+                                            Some(&subtitle),
+                                            selected,
+                                            46.0,
+                                            scroll_to_selected,
+                                        ) {
+                                            selection =
+                                                FilterMenuSelection::Catalog(option.key.clone());
+                                        }
+                                    }
+                                }
+                                CategoryMenu::Genre => {
+                                    let first_default =
+                                        genres.first().map(String::as_str).unwrap_or_default();
+                                    let genre_active = |genre: &str| {
+                                        if genre_required && selected_genre.is_empty() {
+                                            genre == first_default
+                                        } else {
+                                            selected_genre == genre
+                                        }
+                                    };
+                                    if !genre_required
+                                        && menu_option_row(
+                                            ui,
+                                            "All",
+                                            None,
+                                            selected_genre.is_empty(),
+                                            36.0,
+                                            scroll_to_selected,
+                                        )
+                                    {
+                                        selection = FilterMenuSelection::Genre(String::new());
+                                    }
+                                    for genre in genres {
+                                        if menu_option_row(
+                                            ui,
+                                            genre,
+                                            None,
+                                            genre_active(genre),
+                                            36.0,
+                                            scroll_to_selected,
+                                        ) {
+                                            selection = FilterMenuSelection::Genre(genre.clone());
+                                        }
+                                    }
+                                }
+                                CategoryMenu::Sort => {
+                                    for sort in CategorySort::ALL {
+                                        if menu_option_row(
+                                            ui,
+                                            sort.label(),
+                                            None,
+                                            selected_sort == sort,
+                                            36.0,
+                                            scroll_to_selected,
+                                        ) {
+                                            selection = FilterMenuSelection::Sort(sort);
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                });
+        });
+    FilterMenuResult {
+        selection,
+        popup_rect: area.response.rect,
+    }
+}
+
+fn menu_option_row(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: Option<&str>,
+    selected: bool,
+    height: f32,
+    scroll_into_view: bool,
+) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    if scroll_into_view && selected {
+        ui.scroll_to_rect(rect, Some(Align::Center));
+    }
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hov"), response.hovered(), 0.1);
+    let painter = ui.painter();
+    if selected || hover > 0.01 {
+        let bg = if selected {
+            theme::alpha(Color32::WHITE, 0.07 + 0.05 * hover)
+        } else {
+            theme::alpha(Color32::WHITE, 0.06 * hover)
+        };
+        painter.rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), CornerRadius::same(5), bg);
+    }
+    if selected {
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(rect.left() + 2.0, rect.center().y - 9.0),
+                Vec2::new(3.0, 18.0),
+            ),
+            CornerRadius::same(2),
+            theme::ACCENT,
+        );
+    }
+    let text_left = rect.left() + 15.0;
+    if let Some(subtitle) = subtitle {
         painter.text(
-            Pos2::new(rect.right() - 4.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            theme::truncate(summary, 64),
-            theme::body_font(12.5),
+            Pos2::new(text_left, rect.center().y - 8.0),
+            Align2::LEFT_CENTER,
+            theme::truncate(title, 30),
+            theme::body_font(14.0),
+            if selected {
+                Color32::WHITE
+            } else {
+                Color32::from_rgb(222, 222, 222)
+            },
+        );
+        painter.text(
+            Pos2::new(text_left, rect.center().y + 9.0),
+            Align2::LEFT_CENTER,
+            theme::truncate(subtitle, 36),
+            theme::body_font(11.5),
             theme::MUTED,
+        );
+    } else {
+        painter.text(
+            Pos2::new(text_left, rect.center().y),
+            Align2::LEFT_CENTER,
+            theme::truncate(title, 34),
+            theme::body_font(13.5),
+            if selected {
+                Color32::WHITE
+            } else {
+                Color32::from_rgb(214, 214, 214)
+            },
+        );
+    }
+    if selected {
+        widgets::paint_icon(
+            painter,
+            Pos2::new(rect.right() - 18.0, rect.center().y),
+            15.0,
+            Icon::Check,
+            theme::ACCENT,
+            false,
         );
     }
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     response.clicked()
-}
-
-fn filter_section_divider(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 0.0, theme::alpha(Color32::WHITE, 0.07));
 }
 
 fn sorted_category_items(
@@ -2355,63 +2546,140 @@ fn section_heading(ui: &mut Ui, title: &str, count: Option<usize>) {
     ui.add_space(10.0);
 }
 
-fn tab_chip(ui: &mut Ui, label: &str, type_label: &str, active: bool) -> (Rect, egui::Response) {
-    let font = theme::body_font(13.5);
-    let galley = ui
+/// Full-width Discover catalog tabs: every option shares the row equally,
+/// with a bold display title and small uppercase type label.
+fn discover_tab_row(ui: &mut Ui, options: &[CatalogOption], selected_idx: usize) -> Option<usize> {
+    if options.is_empty() {
+        return None;
+    }
+    let mut clicked_index = None;
+    let avail = ui.available_width();
+    let gap = 6.0;
+    let max_cols = (((avail + gap) / (168.0 + gap)).floor() as usize).max(1);
+    let per_row = options.len().min(max_cols);
+    let slot_w = ((avail - gap * per_row.saturating_sub(1) as f32) / per_row as f32)
+        .floor()
+        .max(80.0);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(gap, 4.0);
+        for chunk_start in (0..options.len()).step_by(per_row) {
+            let chunk_end = (chunk_start + per_row).min(options.len());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(gap, 0.0);
+                for (offset, option) in options[chunk_start..chunk_end].iter().enumerate() {
+                    let index = chunk_start + offset;
+                    let active = index == selected_idx;
+                    if discover_tab(ui, index, option, active, slot_w) {
+                        clicked_index = Some(index);
+                    }
+                }
+            });
+        }
+    });
+    clicked_index
+}
+
+fn discover_tab(
+    ui: &mut Ui,
+    index: usize,
+    option: &CatalogOption,
+    active: bool,
+    width: f32,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::click());
+    let id = Id::unique(("discover-tab", index, &option.key));
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(id.with("hov"), response.hovered(), 0.14);
+    let active_t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("active"), active, 0.22);
+
+    let label = option.label.clone();
+    let type_text = option.type_label.to_uppercase();
+    let gap_text = 8.0;
+    let max_text_w = (width - 24.0).max(40.0);
+    let base_size = 19.0;
+    let base_label_w = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
-    let type_galley = ui.painter().layout_no_wrap(
-        type_label.to_uppercase(),
-        theme::body_font(10.5),
-        Color32::WHITE,
+        .layout_no_wrap(
+            label.clone(),
+            theme::heading_font(base_size),
+            Color32::WHITE,
+        )
+        .size()
+        .x;
+    let base_type_w = ui
+        .painter()
+        .layout_no_wrap(type_text.clone(), theme::body_font(11.5), Color32::WHITE)
+        .size()
+        .x;
+    let needed = base_label_w + gap_text + base_type_w;
+    let fit = if needed > max_text_w {
+        (max_text_w / needed.max(1.0)).max(0.72)
+    } else {
+        1.0
+    };
+    let label_size = base_size * fit;
+    let type_size = (11.5 * fit.max(0.88)).max(9.5);
+    let label_font = theme::heading_font(label_size);
+    let type_font = theme::body_font(type_size);
+    let label_galley =
+        ui.painter()
+            .layout_no_wrap(label.clone(), label_font.clone(), Color32::WHITE);
+    let type_galley =
+        ui.painter()
+            .layout_no_wrap(type_text.clone(), type_font.clone(), Color32::WHITE);
+    let text_gap = gap_text * fit;
+    let group_w = label_galley.size().x + text_gap + type_galley.size().x;
+    let start_x = rect.center().x - group_w * 0.5;
+    let center_y = rect.center().y - 2.0;
+
+    let painter = ui.painter();
+    let emphasis = hover.max(active_t);
+    if emphasis > 0.01 {
+        painter.rect_filled(
+            Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.max.y - 3.0)),
+            CornerRadius::same(6),
+            theme::alpha(Color32::WHITE, 0.045 * emphasis),
+        );
+    }
+    let label_color = theme::mix(Color32::from_rgb(172, 172, 172), Color32::WHITE, emphasis);
+    let type_color = theme::mix(
+        Color32::from_rgb(148, 148, 148),
+        Color32::from_rgb(232, 232, 232),
+        emphasis,
     );
-    let width = galley.size().x + type_galley.size().x + 14.0 + 24.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(
-        response.id.with("hov"),
-        response.hovered() || active,
-        0.16,
-    );
-    let color = theme::mix(
-        Color32::from_rgba_unmultiplied(167, 167, 167, 255),
-        Color32::WHITE,
-        hover,
-    );
-    ui.painter().text(
-        Pos2::new(rect.left() + 10.0, rect.center().y),
+    painter.text(
+        Pos2::new(start_x, center_y),
         Align2::LEFT_CENTER,
         label,
-        font,
-        color,
+        label_font,
+        label_color,
     );
-    ui.painter().text(
-        Pos2::new(
-            rect.left() + 10.0 + galley.size().x + 7.0,
-            rect.center().y + 1.0,
-        ),
+    painter.text(
+        Pos2::new(start_x + label_galley.size().x + text_gap, center_y + 1.0),
         Align2::LEFT_CENTER,
-        type_label.to_uppercase(),
-        theme::body_font(10.5),
-        theme::mix(Color32::from_rgb(150, 150, 150), Color32::WHITE, hover),
+        type_text,
+        type_font,
+        type_color,
     );
-    if active {
-        let t = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("active"), true, 0.25);
-        let w = (galley.size().x + type_galley.size().x + 18.0) * t;
-        ui.painter().rect_filled(
+    if active_t > 0.001 {
+        let inset = 14.0;
+        let full_w = (rect.width() - inset * 2.0).max(10.0);
+        painter.rect_filled(
             Rect::from_min_size(
-                Pos2::new(rect.left() + 10.0, rect.bottom() - 2.0),
-                Vec2::new(w, 2.0),
+                Pos2::new(rect.left() + inset, rect.bottom() - 3.0),
+                Vec2::new(full_w * active_t, 3.0),
             ),
-            CornerRadius::same(1),
+            CornerRadius::same(2),
             theme::ACCENT,
         );
     }
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    (rect, response)
+    response.clicked()
 }
 
 fn pill_tab(ui: &mut Ui, label: &str, count: usize, active: bool, icon: Icon) -> bool {

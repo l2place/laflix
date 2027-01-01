@@ -1,8 +1,8 @@
 {
   "name": "laflix",
   "private": true,
-  "version": "0.9.0",
-  "description": "LAFLIX — open-source local-first cinematic streaming shell, pure Rust native desktop app.",
+  "version": "0.10.0",
+  "description": "LAFLIX — open-source local-first streaming shell for pure Rust desktop and React browser app.",
   "license": "MIT",
   "scripts": {
     "dev": "cargo run -p laflix-app",

@@ -67,7 +67,7 @@ impl AppConfig {
             {
                 continue;
             }
-            if cleaned.len() >= 8 {
+            if cleaned.len() >= 5 {
                 break;
             }
             cleaned.push(query);
