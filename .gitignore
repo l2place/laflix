@@ -12,3 +12,7 @@ crates/laflix-player/tests/tmp/
 web/node_modules/
 web/dist/
 web/.vite/
+
+site/node_modules/
+site/dist/
+site/.vite/
