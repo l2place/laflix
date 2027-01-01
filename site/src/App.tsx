@@ -17,6 +17,7 @@ import {
   GitFork,
   Github,
   HardDrive,
+  Heart,
   Layers,
   LayoutGrid,
   Magnet,
@@ -40,11 +41,26 @@ const LATEST_RELEASE_URL = `${REPO_URL}/releases/latest`;
 const ISSUES_URL = `${REPO_URL}/issues`;
 const CHANGELOG_URL = `${REPO_URL}/blob/main/CHANGELOG.md`;
 
+/**
+ * Support / donation destinations. Fill in whichever accounts you open — empty
+ * entries are hidden automatically, so the section never shows a dead button.
+ *   githubSponsors: enroll at https://github.com/sponsors (payouts via Stripe)
+ *   kofi / bmc:     paste your page URL (https://ko-fi.com/yourname)
+ *   crypto:         paste an address, e.g. "USDT · TRC20 — TXyz..."
+ */
+const SUPPORT = {
+  githubSponsors: 'https://github.com/sponsors/l2place',
+  kofi: '',
+  bmc: '',
+  crypto: '',
+};
+
 const LINKS = [
   { id: 'features', label: 'Features' },
   { id: 'screenshots', label: 'Screenshots' },
   { id: 'install', label: 'Install' },
   { id: 'about', label: 'About' },
+  { id: 'support', label: 'Support' },
   { id: 'github', label: 'GitHub' },
 ];
 
@@ -235,7 +251,7 @@ function Nav() {
     <header className={clsx('fixed inset-x-0 top-0 z-50 transition-all duration-300', scrolled || open ? 'border-b border-white/[0.07] bg-ink/92 backdrop-blur-xl' : 'bg-gradient-to-b from-black/70 to-transparent')}>
       <div className="wrap flex h-[70px] items-center justify-between gap-4">
         <Logo />
-        <nav className="hidden items-center gap-7 md:flex">
+        <nav className="hidden items-center gap-5 lg:gap-6 md:flex">
           {LINKS.map((l) => (
             <a key={l.id} href={`#${l.id}`} className={clsx('nav-link', active === l.id && 'is-active')}>{l.label}</a>
           ))}
@@ -771,6 +787,87 @@ function About() {
   );
 }
 
+function Support() {
+  const extraWays = [
+    SUPPORT.kofi ? { icon: Heart, title: 'Ko-fi', body: 'One-time tip or monthly membership through Ko-fi.', cta: 'Open Ko-fi', href: SUPPORT.kofi } : null,
+    SUPPORT.bmc ? { icon: Heart, title: 'Buy Me a Coffee', body: 'Quick one-off tip through Buy Me a Coffee.', cta: 'Buy a coffee', href: SUPPORT.bmc } : null,
+    SUPPORT.crypto ? { icon: Zap, title: 'Crypto', body: SUPPORT.crypto, cta: 'Copy address', href: '' } : null,
+  ].filter(Boolean) as Array<{ icon: typeof Heart; title: string; body: string; cta: string; href: string }>;
+
+  return (
+    <section id="support" className="py-20 sm:py-24">
+      <div className="wrap">
+        <SectionHead
+          eyebrow="Support LAFLIX"
+          title={<>Keep the bench lit.</>}
+          sub="LAFLIX is free, MIT-licensed and has no bundled content or telemetry. If it earns a spot on your home screen, sponsorship keeps the builds — and the late nights — coming."
+        />
+        <div className="mt-10 grid gap-5 lg:grid-cols-2">
+          <Reveal>
+            <div className="card relative flex h-full flex-col overflow-hidden p-6 sm:p-8">
+              <div className="pointer-events-none absolute -right-20 -top-20 h-56 w-56 rounded-full bg-[radial-gradient(circle,rgba(229,9,20,0.3),transparent_65%)] blur-2xl" />
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-accent/30 bg-accent/15 text-[#ff6b73]"><Heart size={20} /></span>
+                <span className="rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-[#ff8a8f]">Recommended</span>
+              </div>
+              <h3 className="mt-4 text-[1.3rem] font-semibold text-white">GitHub Sponsors</h3>
+              <p className="mt-2 max-w-[520px] text-[0.9rem] leading-relaxed text-muted">
+                The cleanest way to back an open-source project: one-time or monthly sponsorship straight through GitHub,
+                right beside the code it supports.
+              </p>
+              <ul className="mt-4 space-y-2 text-[0.86rem] text-copy">
+                {['One-time or monthly tiers', 'No GitHub platform fee for personal sponsors', 'Receipt and history managed by GitHub'].map((t) => (
+                  <li key={t} className="flex items-start gap-2.5"><CheckCircle2 size={16} className="mt-0.5 shrink-0 text-green" /><span>{t}</span></li>
+                ))}
+              </ul>
+              <div className="mt-auto flex flex-wrap items-center gap-2.5 pt-6">
+                <a href={SUPPORT.githubSponsors} target="_blank" rel="noreferrer" className="fab-white h-11 px-5 text-[0.88rem]">
+                  <Heart size={16} /> Sponsor on GitHub
+                </a>
+                {extraWays.map((w) => w.href ? (
+                  <a key={w.title} href={w.href} target="_blank" rel="noreferrer" className="fab-ghost h-11 px-5 text-[0.88rem]">
+                    <w.icon size={16} /> {w.cta}
+                  </a>
+                ) : null)}
+              </div>
+              {extraWays.some((w) => !w.href) && (
+                <p className="mt-3 text-[0.8rem] text-muted">
+                  Crypto: <span className="break-all font-mono text-[0.76rem] text-copy">{extraWays.find((w) => !w.href)?.body}</span>
+                </p>
+              )}
+            </div>
+          </Reveal>
+
+          <Reveal delay={90}>
+            <div className="card card-lift flex h-full flex-col p-6 sm:p-8">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-white/10 bg-white/[0.06] text-white"><Star size={20} /></span>
+                <span className="rounded-full border border-white/10 px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-dim">Free</span>
+              </div>
+              <h3 className="mt-4 text-[1.3rem] font-semibold text-white">Help without spending a cent</h3>
+              <p className="mt-2 text-[0.9rem] leading-relaxed text-muted">
+                Sponsorship is optional. LAFLIX stays MIT-licensed and fully functional either way — attention and bug reports count too.
+              </p>
+              <ul className="mt-4 space-y-2 text-[0.86rem] text-copy">
+                {['Star the repo so other people find it', 'Share your setup with a friend', 'Report bugs and request features on GitHub'].map((t) => (
+                  <li key={t} className="flex items-start gap-2.5"><Check size={16} className="mt-0.5 shrink-0 text-accent" /><span>{t}</span></li>
+                ))}
+              </ul>
+              <div className="mt-auto flex flex-wrap gap-2.5 pt-6">
+                <a href={REPO_URL} target="_blank" rel="noreferrer" className="fab-ghost h-11 px-5 text-[0.88rem]"><Star size={16} /> Star on GitHub</a>
+                <a href={ISSUES_URL} target="_blank" rel="noreferrer" className="fab-ghost h-11 px-5 text-[0.88rem]"><CircleDot size={16} /> Report an issue</a>
+              </div>
+            </div>
+          </Reveal>
+        </div>
+        <Reveal>
+          <p className="mt-5 text-center text-[0.78rem] text-dim">No subscriptions required · No locked features · Sponsorship never changes what you can play.</p>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
 function GithubCta() {
   const stats = useRepoStats();
   return (
@@ -853,6 +950,7 @@ function Footer() {
               { label: 'Screenshots', href: '#screenshots' },
               { label: 'Install', href: '#install' },
               { label: 'About', href: '#about' },
+              { label: 'Support LAFLIX', href: '#support' },
             ]}
           />
           <FooterCol
@@ -917,6 +1015,7 @@ export default function App() {
         <Screenshots />
         <Install />
         <About />
+        <Support />
         <GithubCta />
       </main>
       <Footer />
